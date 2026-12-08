@@ -235,8 +235,16 @@ summary = response.parsed.not_nil!
 Implementation notes:
 
 - The Crystal side owns schema generation.
-- The prompt layer asks the local model for JSON matching the schema.
-- The stream layer accumulates JSON candidates.
+- The request carries the schema as text in `forced_schema`, because decoding it
+  as an object would lose the property order.
+- `native/schema-constraint` follows the output byte by byte and lists the tokens
+  that still fit. The bridge masks every other token before sampling, then stops
+  the model when the value closes.
+- A schema keyword that cannot be enforced, or an unknown tokenizer type, is a
+  `generation_failed` error. Nothing falls back silently.
+- Masks are cached per grammar state. All of an open string shares one mask, so a
+  long text field costs one lookup per token.
+- The prompt also states the schema, so the model knows what the fields mean.
 - Parse failures return a typed error with raw text, schema name, and adapter
   metadata.
 

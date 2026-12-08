@@ -27,19 +27,19 @@ module Llamero::Native
     # frames surface as UnknownNativeEvent so callers can log and keep going.
     def self.from_bridge_json(raw : JSON::Any) : NativeEvent
       case raw["event"]?.try(&.as_s)
-      when "model_load_started"   then ModelLoadStartedEvent.new(raw)
-      when "model_load_progress"  then ModelLoadProgressEvent.new(raw)
-      when "model_loaded"         then ModelLoadedEvent.new(raw)
-      when "adapter_activated"    then AdapterActivatedEvent.new(raw)
-      when "token_delta"          then TokenDeltaEvent.new(raw)
+      when "model_load_started"    then ModelLoadStartedEvent.new(raw)
+      when "model_load_progress"   then ModelLoadProgressEvent.new(raw)
+      when "model_loaded"          then ModelLoadedEvent.new(raw)
+      when "adapter_activated"     then AdapterActivatedEvent.new(raw)
+      when "token_delta"           then TokenDeltaEvent.new(raw)
       when "structured_json_delta" then StructuredJsonDeltaEvent.new(raw)
-      when "generation_completed" then GenerationCompletedEvent.new(raw)
-      when "training_progress"    then TrainingProgressEvent.new(raw)
-      when "training_validation"  then TrainingValidationEvent.new(raw)
-      when "training_completed"   then TrainingCompletedEvent.new(raw)
-      when "runtime_metric"       then RuntimeMetricEvent.new(raw)
-      when "error"                then NativeErrorEvent.new(raw)
-      else                             UnknownNativeEvent.new(raw)
+      when "generation_completed"  then GenerationCompletedEvent.new(raw)
+      when "training_progress"     then TrainingProgressEvent.new(raw)
+      when "training_validation"   then TrainingValidationEvent.new(raw)
+      when "training_completed"    then TrainingCompletedEvent.new(raw)
+      when "runtime_metric"        then RuntimeMetricEvent.new(raw)
+      when "error"                 then NativeErrorEvent.new(raw)
+      else                              UnknownNativeEvent.new(raw)
       end
     end
 
@@ -122,9 +122,12 @@ module Llamero::Native
   struct GenerationCompletedEvent < NativeEvent
     getter metrics : GenerationMetrics
     getter finish_reason : String
+    # Whether the bridge held the output to the requested JSON Schema.
+    getter? schema_forced : Bool
 
     def initialize(raw : JSON::Any)
       super(raw)
+      @schema_forced = raw["schema_forced"]?.try(&.as_bool) || false
       @finish_reason = raw["finish_reason"]?.try(&.as_s) || "stop"
       @metrics = GenerationMetrics.new(
         input_tokens: raw["input_tokens"]?.try(&.as_i) || 0,
@@ -240,12 +243,12 @@ module Llamero::Native
 
     def to_error : NativeError
       case @code
-      when "model_load_failed"     then ModelLoadError.new(load_failure_message)
-      when "model_unavailable"     then ModelUnavailableError.new(@message)
-      when "adapter_incompatible"  then AdapterIncompatibleError.new(@message, base_model_loaded: @base_model_loaded)
+      when "model_load_failed"         then ModelLoadError.new(load_failure_message)
+      when "model_unavailable"         then ModelUnavailableError.new(@message)
+      when "adapter_incompatible"      then AdapterIncompatibleError.new(@message, base_model_loaded: @base_model_loaded)
       when "adapter_activation_failed" then AdapterActivationError.new(@message, base_model_loaded: @base_model_loaded)
       when "adapter_training_failed"   then AdapterTrainingError.new(@message, base_model_loaded: @base_model_loaded)
-      when "generation_failed"     then GenerationError.new(@message, base_model_loaded: @base_model_loaded)
+      when "generation_failed"         then GenerationError.new(@message, base_model_loaded: @base_model_loaded)
       else
         NativeError.new(@message, @code, @recoverable, @base_model_loaded)
       end

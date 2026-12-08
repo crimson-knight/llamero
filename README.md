@@ -15,8 +15,12 @@ A Crystal library for interacting with AI/LLM providers with automatic failover 
 
 Llamero ships an Apple-first native runtime for local inference from Crystal
 applications: keep an MLX-backed base model resident on Apple Silicon, stream
-chat responses through Crystal, parse structured JSON into Crystal objects, and
+chat responses through Crystal, force structured JSON into Crystal objects, and
 hot-swap LoRA adapters without reloading the base model.
+
+`session.chat_structured` forces the JSON Schema during generation: every token
+that would break it is ruled out before one is picked. Compare forced and
+unforced output on your own model with `examples/forced_json_benchmark.cr`.
 
 ```crystal
 runtime = Llamero::Native::MLXRuntime.new(
@@ -439,7 +443,7 @@ them:
 | "has no .safetensors weights on the Hugging Face Hub" | The repo is GGUF-only, `.bin`-only, or has no weights at all | Use an `mlx-community` conversion of the model, or convert it yourself with `mlx_lm.convert` |
 | "Model load failed ... mismatchedSize/keyNotFound ... checkpoint's layout doesn't match the bundled MLX loader" | Version skew between the checkpoint and the loader — often an upstream re-upload of the repo | Update llamero and rebuild the bridge (`native/llamero-mlx/build.sh`), or pin a known-good revision with `model@revision` (see "Supported models" above) |
 | stderr warning: "llamero: MLX bridge not found — using MOCK inference" | The native bridge isn't built, so you're getting canned fake output | Run `native/llamero-mlx/build.sh` |
-| `StructuredParseError` (model emitted prose instead of JSON) | A model-capability issue, not a load problem | Use a larger / better instruction-following model, or loosen the schema; retries are cheap since the model stays loaded |
+| `StructuredParseError` | The answer ran out of `max_tokens`, a number did not fit its Crystal type, or the installed bridge predates forced JSON (`response.schema_forced?` is false) | Raise `max_tokens`, use a wider number type, or rebuild the bridge with `native/llamero-mlx/build.sh` |
 
 Note: Gemma-3 multimodal 4B/12B/27B conversions ship with an incomplete
 `text_config`; llamero auto-patches this at download time (restoring

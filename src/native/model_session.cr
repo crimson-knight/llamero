@@ -365,7 +365,7 @@ module Llamero::Native
     private def grpo_request_json(
       name : String, output_dir : Path, prompts : Array(String),
       config : AdapterTrainingConfig, rounds : Int32, samples : Int32,
-      temperature : Float32, max_tokens : Int32
+      temperature : Float32, max_tokens : Int32,
     ) : String
       JSON.build do |json|
         json.object do
@@ -397,6 +397,9 @@ module Llamero::Native
       chat_stream(messages, temperature, max_tokens) { }
     end
 
+    # Token limit for forced structured output when the caller gives none.
+    DEFAULT_FORCED_MAX_TOKENS = 4096
+
     # Streaming chat completion. Token deltas are yielded as they arrive and
     # the full response (with metrics) is returned at the end.
     def chat_stream(
@@ -423,37 +426,49 @@ module Llamero::Native
 
     # Structured output against the resident model.
     #
-    # The schema is generated Crystal-side (see Llamero::BaseGrammar), the
-    # prompt instructs the model to emit conforming JSON, and the accumulated
-    # stream is parsed into the schema class. The schema also rides along in
-    # the bridge request so grammar-constrained decoding can use it once the
-    # native bridge supports logit masking.
+    # The schema is generated Crystal-side (see Llamero::BaseGrammar) and the
+    # model is forced to follow it: before each token is picked, the bridge
+    # rules out every token that would break the JSON. The prompt also states
+    # the schema, so the model knows what the fields mean.
+    #
+    # Forcing guarantees the shape, not the values. An answer can still fail
+    # to parse when it runs out of `max_tokens` or when a number is too large
+    # for its Crystal type. A forced model cannot stop before the JSON is whole,
+    # so `max_tokens` defaults to DEFAULT_FORCED_MAX_TOKENS. Pass `force_schema: false` to
+    # only ask for JSON. `NativeChatResponse#schema_forced?` tells which
+    # happened; an older installed bridge ignores the request to force.
     #
     # Parse failures raise StructuredParseError carrying the raw text, the
     # schema name, and the active adapter stack. Retries can run without
-    # reloading the base model.
+    # reloading the base model. A forced model that writes a number past 40
+    # digits raises GenerationError.
     def chat_structured(
       messages : Array(Message),
       response_schema : T.class,
       temperature : Float32? = nil,
       max_tokens : Int32? = nil,
+      force_schema : Bool = true,
     ) : NativeChatResponse(T) forall T
       ensure_loaded
       schema_json = T.to_json_schema_string
       prompted = inject_schema_instruction(messages, schema_json)
-      request = build_request(prompted, temperature, max_tokens, structured: true, schema_json: schema_json)
+      max_tokens ||= DEFAULT_FORCED_MAX_TOKENS if force_schema
+      request = build_request(prompted, temperature, max_tokens, structured: true, forced_schema: force_schema ? schema_json : nil)
 
-      content, metrics, finish_reason = run_generation(request) { }
+      content, metrics, finish_reason, schema_forced = run_generation(request) { }
 
-      json_text = extract_json(content)
+      # Forced output is the JSON itself. Only a free reply can wrap it in prose
+      # or code fences, and a forced one may hold a fence inside a string.
+      json_text = schema_forced ? content : extract_json(content)
       parsed = begin
         T.from_json(json_text)
-      rescue ex : JSON::ParseException | JSON::SerializableError
+      rescue ex : JSON::ParseException | JSON::SerializableError | ArgumentError | OverflowError | Time::Format::Error
         raise StructuredParseError.new(
-          "Failed to parse model output into #{T.name}: #{ex.message}",
+          "Failed to parse model output into #{T.name}#{" (it ran out of max_tokens)" if finish_reason == "length"}: #{ex.message}",
           raw_text: content,
           schema_name: T.name,
-          adapter_stack: @active_adapter_stack
+          adapter_stack: @active_adapter_stack,
+          cause: ex
         )
       end
 
@@ -464,7 +479,8 @@ module Llamero::Native
         metrics: metrics,
         adapter_stack: @active_adapter_stack,
         finish_reason: finish_reason,
-        parsed: parsed
+        parsed: parsed,
+        schema_forced: schema_forced
       )
     end
 
@@ -507,10 +523,11 @@ module Llamero::Native
       end
     end
 
-    private def run_generation(request_json : String, &on_delta : String ->) : {String, GenerationMetrics, String}
+    private def run_generation(request_json : String, &on_delta : String ->) : {String, GenerationMetrics, String, Bool}
       content = String::Builder.new
       metrics = GenerationMetrics.new
       finish_reason = "stop"
+      schema_forced = false
       error : NativeErrorEvent? = nil
 
       @bridge.generate(@handle, request_json) do |frame|
@@ -525,6 +542,7 @@ module Llamero::Native
         when GenerationCompletedEvent
           metrics = event.metrics
           finish_reason = event.finish_reason
+          schema_forced = event.schema_forced?
         when NativeErrorEvent
           error = event
         end
@@ -535,7 +553,7 @@ module Llamero::Native
       end
 
       @last_generation_metrics = metrics
-      {content.to_s, metrics, finish_reason}
+      {content.to_s, metrics, finish_reason, schema_forced}
     end
 
     # Parses a bridge frame, captures the session id, fans out to listeners,
@@ -552,7 +570,7 @@ module Llamero::Native
       temperature : Float32?,
       max_tokens : Int32?,
       structured : Bool,
-      schema_json : String? = nil,
+      forced_schema : String? = nil,
     ) : String
       JSON.build do |json|
         json.object do
@@ -569,11 +587,8 @@ module Llamero::Native
           json.field "temperature", temperature if temperature
           json.field "max_tokens", max_tokens if max_tokens
           json.field "structured", structured
-          if schema_json
-            json.field "schema" do
-              json.raw schema_json
-            end
-          end
+          # Text, not a nested object: the bridge keeps the property order.
+          json.field "forced_schema", forced_schema if forced_schema
         end
       end
     end

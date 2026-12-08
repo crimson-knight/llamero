@@ -1,4 +1,5 @@
 require "http/client"
+require "openssl"
 require "json"
 require "file_utils"
 require "../config/storage"
@@ -125,9 +126,9 @@ module Llamero::Native
     # genuinely missing fields are added, keyed on the checkpoint's own
     # hidden_size. See development_docs/gemma3_4b_load_fix.md.
     GEMMA3_TEXT_GEOMETRY = {
-      1152 => {num_attention_heads: 4, num_key_value_heads: 1, head_dim: 256},  # 1B
-      2560 => {num_attention_heads: 8, num_key_value_heads: 4, head_dim: 256},  # 4B
-      3840 => {num_attention_heads: 16, num_key_value_heads: 8, head_dim: 256}, # 12B
+      1152 => {num_attention_heads: 4, num_key_value_heads: 1, head_dim: 256},   # 1B
+      2560 => {num_attention_heads: 8, num_key_value_heads: 4, head_dim: 256},   # 4B
+      3840 => {num_attention_heads: 16, num_key_value_heads: 8, head_dim: 256},  # 12B
       5376 => {num_attention_heads: 32, num_key_value_heads: 16, head_dim: 256}, # 27B
     }
 
@@ -155,8 +156,7 @@ module Llamero::Native
 
     # Lists repo files (with sizes) via the Hub API.
     private def list_model_files(repo_id : String, revision : String?) : Array(ModelFile)
-      url = revision ? "#{@endpoint}/api/models/#{repo_id}/revision/#{revision}?blobs=true" \
-                     : "#{@endpoint}/api/models/#{repo_id}?blobs=true"
+      url = revision ? "#{@endpoint}/api/models/#{repo_id}/revision/#{revision}?blobs=true" : "#{@endpoint}/api/models/#{repo_id}?blobs=true"
       response = get_following_redirects(url)
       unless response.status.success?
         raise ModelUnavailableError.new(

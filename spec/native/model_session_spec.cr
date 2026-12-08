@@ -15,6 +15,10 @@ ensure
   FileUtils.rm_rf(dir) if dir
 end
 
+class TestAppointmentGrammar < Llamero::BaseGrammar
+  property starts_at : Time = Time::UNIX_EPOCH
+end
+
 describe Llamero::Native::ModelSession do
   describe "state transitions" do
     it "starts unloaded and transitions to loaded" do
@@ -222,6 +226,50 @@ describe Llamero::Native::ModelSession do
       person.name.should eq("Ada")
       person.age.should eq(36)
       response.metrics.output_tokens.should be > 0
+    end
+
+    it "sends the schema as text to force, unless told only to ask for JSON" do
+      bridge = Llamero::Native::MockBridge.new
+      2.times { bridge.scripted_responses << %({"name": "Ada", "age": 36}) }
+      session = build_runtime(bridge).start_session
+      session.load_model
+
+      forced = session.chat_structured([Llamero::Message.user("Who?")], TestPersonGrammar)
+      request = bridge.last_generation_request.should_not be_nil
+      request["forced_schema"].as_s.should eq(TestPersonGrammar.to_json_schema_string)
+      request["max_tokens"].as_i.should eq(Llamero::Native::ModelSession::DEFAULT_FORCED_MAX_TOKENS)
+
+      session.chat_structured([Llamero::Message.user("Who?")], TestPersonGrammar, force_schema: false)
+      request = bridge.last_generation_request.should_not be_nil
+      request["forced_schema"]?.should be_nil
+      request["max_tokens"]?.should be_nil
+
+      # The mock plays back scripts, so it never claims to have forced anything.
+      forced.schema_forced?.should be_false
+    end
+
+    it "keeps code fences inside forced JSON" do
+      bridge = Llamero::Native::MockBridge.new
+      bridge.claims_schema_forced = true
+      bridge.scripted_responses << %({"name": "Use ``` {} ``` here", "age": 1})
+      session = build_runtime(bridge).start_session
+      session.load_model
+
+      response = session.chat_structured([Llamero::Message.user("Who?")], TestPersonGrammar)
+      response.schema_forced?.should be_true
+      response.parsed.should_not(be_nil).name.should eq("Use ``` {} ``` here")
+    end
+
+    it "reports a date that does not exist as a parse failure" do
+      bridge = Llamero::Native::MockBridge.new
+      bridge.scripted_responses << %({"starts_at": "2026-02-31T00:00:00Z"})
+      session = build_runtime(bridge).start_session
+      session.load_model
+
+      error = expect_raises(Llamero::Native::StructuredParseError) do
+        session.chat_structured([Llamero::Message.user("When?")], TestAppointmentGrammar)
+      end
+      error.cause.should_not be_nil
     end
 
     it "extracts JSON wrapped in code fences or prose" do

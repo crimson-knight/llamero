@@ -15,6 +15,9 @@ main.log
 /native/llamero-mlx/.build/
 /native/llamero-mlx/.swiftpm/
 
+/native/schema-constraint/.build/
+/native/schema-constraint/.swiftpm/
+
 # Swift build products for the native audio bridge
 /native/llamero-audio/.build/
 /native/llamero-audio/.swiftpm/

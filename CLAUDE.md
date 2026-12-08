@@ -67,6 +67,8 @@ Layout:
   structured / training), `adapters.cr`, `training.cr`, `model_downloader.cr`,
   `mlx_bridge.cr` (dlopen FFI), `mock_bridge.cr`, `events.cr`, `errors.cr`.
 - `native/llamero-mlx/` — Swift package exposing the C ABI over mlx-swift-lm.
+- `native/schema-constraint/` — forced JSON: which tokens fit a JSON Schema
+  next. Test with `swift test --package-path native/schema-constraint`.
 - `spec/native/` — runs against MockBridge, no model downloads needed.
 - `training_data/` — golden Q&A dataset about llamero's own API, used to
   train the dogfood docs adapter (`examples/train_llamero_docs_adapter.cr`).

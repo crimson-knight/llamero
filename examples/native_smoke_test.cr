@@ -10,7 +10,7 @@
 #   1. A model loads once into memory with timing/memory metrics.
 #   2. Tokens stream through the Crystal API.
 #   3. Repeated chats do not reload the base model.
-#   4. Structured output parses into a Llamero::BaseGrammar subclass.
+#   4. Structured output is forced to fit a Llamero::BaseGrammar subclass.
 require "../src/llamero"
 
 class SmokeTestAnswer < Llamero::BaseGrammar
@@ -66,6 +66,7 @@ structured = session.chat_structured(
 answer = structured.parsed.not_nil!
 puts "parsed: city=#{answer.city.inspect} country=#{answer.country.inspect}"
 puts "raw: #{structured.content.strip}"
+abort "FAIL: the bridge did not force the JSON Schema; rebuild it" unless structured.schema_forced?
 
 runtime.close
 puts "\nSMOKE TEST PASSED"

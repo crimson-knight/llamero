@@ -18,6 +18,7 @@ import MLXLLM
 import MLXLMCommon
 import MLXNN
 import MLXOptimizers
+import SchemaConstraint
 import Tokenizers
 
 // Macro-free model loading. Replicates exactly what the MLXHuggingFace
@@ -119,9 +120,13 @@ struct GenerateRequest: Codable {
     var temperature: Float?
     var maxTokens: Int?
     var structured: Bool?
+    // JSON Schema the output is forced to match. Sent as text, because decoding
+    // it as an object would lose the order of its properties.
+    var forcedSchema: String?
 
     enum CodingKeys: String, CodingKey {
         case messages, temperature, structured
+        case forcedSchema = "forced_schema"
         case maxTokens = "max_tokens"
     }
 }
@@ -386,6 +391,8 @@ final class SessionBox: @unchecked Sendable {
     var loaded = false
     var activeAdapters: [(name: String, adapter: any ModelAdapter)] = []
     var adapterStackId = "base"
+    var modelDirectory: URL?
+    private var schemaMasks: SchemaMasks?
 
     init(handle: Int64, runtime: RuntimeBox) {
         self.handle = handle
@@ -393,6 +400,20 @@ final class SessionBox: @unchecked Sendable {
     }
 
     var modelId: String { runtime.config.modelId }
+
+    func modelLoaded(from directory: URL?) {
+        modelDirectory = directory
+        schemaMasks = nil
+    }
+
+    func masks(forSchema schema: String) throws -> SchemaMasks {
+        if let current = schemaMasks, current.schema == schema { return current }
+        guard let modelDirectory else { throw BridgeError(message: "forced structured output needs a local model folder") }
+        let vocabulary = try schemaMasks?.vocabulary ?? TokenVocabulary(modelDirectory: modelDirectory)
+        let masks = try SchemaMasks(schema: schema, vocabulary: vocabulary)
+        schemaMasks = masks
+        return masks
+    }
 }
 
 final class BridgeRegistry: @unchecked Sendable {
@@ -652,8 +673,10 @@ public func llamero_mlx_session_load_model(
             // through the main actor), so it only works inside Swift apps -
             // never under a Crystal/C host with a blocked main thread.
             let configuration: ModelConfiguration
+            var localDirectory: URL?
             if let path = request.modelPath ?? session.runtime.config.modelPath {
                 let modelDirectory = URL(fileURLWithPath: path)
+                localDirectory = modelDirectory
                 configuration = ModelConfiguration(
                     directory: modelDirectory,
                     extraEOSTokens: inferredExtraEOSTokens(modelDirectory: modelDirectory)
@@ -670,6 +693,7 @@ public func llamero_mlx_session_load_model(
                 progressHandler: { _ in })
 
             session.container = container
+            session.modelLoaded(from: localDirectory)
             session.loaded = true
             session.activeAdapters = []
 
@@ -1174,6 +1198,32 @@ public func llamero_mlx_session_generate(
             let deltaEvent = (request.structured ?? false) ? "structured_json_delta" : "token_delta"
 
             try await container.perform { context in
+                func emitCompletion(_ info: GenerateCompletionInfo, schemaForced: Bool) {
+                    sink.emit([
+                        "event": "generation_completed",
+                        "finish_reason": "\(info.stopReason)",
+                        "schema_forced": schemaForced,
+                        "input_tokens": info.promptTokenCount,
+                        "output_tokens": info.generationTokenCount,
+                        "tokens_per_second": info.tokensPerSecond,
+                        "time_to_first_token_ms": info.promptTime * 1000,
+                        "total_time_ms": (info.promptTime + info.generateTime) * 1000,
+                    ])
+                }
+
+                if let schema = request.forcedSchema {
+                    let masks = try session.masks(forSchema: schema)
+                    // The answer starts with the JSON itself, so a model that can
+                    // think first is told not to.
+                    let input = try await context.processor.prepare(
+                        input: UserInput(chat: chat, additionalContext: ["enable_thinking": false]))
+                    let info = try await generateForced(
+                        input: input, parameters: parameters, context: context, masks: masks
+                    ) { text in sink.emit(["event": deltaEvent, "text": text]) }
+                    if let info { emitCompletion(info, schemaForced: true) }
+                    return
+                }
+
                 let input = try await context.processor.prepare(input: UserInput(chat: chat))
                 let stream = try MLXLMCommon.generate(input: input, parameters: parameters, context: context)
 
@@ -1182,15 +1232,7 @@ public func llamero_mlx_session_generate(
                     case .chunk(let text):
                         sink.emit(["event": deltaEvent, "text": text])
                     case .info(let info):
-                        sink.emit([
-                            "event": "generation_completed",
-                            "finish_reason": "\(info.stopReason)",
-                            "input_tokens": info.promptTokenCount,
-                            "output_tokens": info.generationTokenCount,
-                            "tokens_per_second": info.tokensPerSecond,
-                            "time_to_first_token_ms": info.promptTime * 1000,
-                            "total_time_ms": (info.promptTime + info.generateTime) * 1000,
-                        ])
+                        emitCompletion(info, schemaForced: false)
                     default:
                         break
                     }
