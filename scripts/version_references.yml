@@ -1,0 +1,29 @@
+# Where this repository shows its current version. Read by
+# scripts/version_references.rb: at a release, set `version:` in shard.yml,
+# then run `ruby scripts/version_references.rb write`. CI runs `check`.
+# In every `text`, {version} stands for the version and the rest is literal.
+
+# The one place the version is typed.
+source: {path: shard.yml, text: "\nversion: {version}\n"}
+
+# Text that `write` updates. Each is in its file once, or `count:` times.
+# When other text is joined to the version by a hyphen, include it:
+# "llamero-{version}-darwin-arm64.tar.gz".
+references:
+  - {path: src/llamero.cr, text: 'VERSION = "{version}"'}
+
+# Files searched for the current version typed anywhere else.
+scan:
+  - README.md
+  - CONTRIBUTING.md
+  - CLAUDE.md
+  - AGENTS.md
+  - development_docs/**/*.md
+  - src/llamero.cr
+
+# A version right after one of these words is history and stays as written.
+history_words: [since, before, until, added in, changed in, fixed in, new in]
+
+# Sentences, as {path, text}, whose numbers stay as written: another
+# project's version, a past release.
+allowed_text: []
