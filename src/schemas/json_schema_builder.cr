@@ -1,5 +1,22 @@
 require "json"
 
+# Splits a union for `Llamero::JsonSchemaBuilder`. It stands outside `Llamero`
+# because a macro writes each member by name, and an app's own `Provider` must
+# not be read as `Llamero::Provider`.
+#
+# :nodoc:
+module LlameroUnionMembers
+  def self.build_schemas(builder, type : U.class) : Array(JSON::Any) forall U
+    {% begin %}
+      [
+        {% for member in U.union_types.reject { |candidate| candidate == Nil } %}
+          builder.build_type_schema({{ member }}),
+        {% end %}
+      ]
+    {% end %}
+  end
+end
+
 module Llamero
   # Builds JSON Schema from Crystal classes that inherit from BaseGrammar.
   # This enables structured output validation with API providers like OpenAI, Anthropic, etc.
@@ -54,7 +71,7 @@ module Llamero
           {% field = ivar.annotation(::JSON::Field) %}
           {% json_name = ((field && field[:key]) || ivar.name).id.stringify %}
 
-          properties[{{ json_name }}] = build_type_schema({{ ivar.type }})
+          properties[{{ json_name }}] = build_type_schema(typeof(Pointer(T).null.value.@{{ ivar.name }}))
 
           # Add to required array if not nilable
           {% unless ivar.type.nilable? %}
@@ -83,9 +100,13 @@ module Llamero
     end
 
     # Builds the schema for any type. A union of several types becomes `anyOf`.
-    # A collection's element type comes from `typeof`, because a class that other
-    # classes inherit from reports no type arguments inside a union.
-    private def build_type_schema(type : U.class) : JSON::Any forall U
+    #
+    # Types are passed on with `typeof`, never by name: in this namespace an
+    # app's own `Provider` would mean `Llamero::Provider`. The `not_nil!` calls
+    # sit inside `typeof`, so they never run.
+    #
+    # :nodoc:
+    def build_type_schema(type : U.class) : JSON::Any forall U
       {% begin %}
         {% member_types = U.union_types.reject { |member| member == Nil } %}
         {% is_nilable = U.nilable? %}
@@ -93,12 +114,7 @@ module Llamero
         {% if member_types.empty? %}
           JSON::Any.new({"type" => JSON::Any.new("null")})
         {% elsif member_types.size > 1 %}
-          list_of_choices = [
-            {% for choice in member_types %}
-              build_type_schema({{ choice }}),
-            {% end %}
-          ]
-          build_choice_schema(list_of_choices, {{ is_nilable }})
+          build_choice_schema(LlameroUnionMembers.build_schemas(self, U), {{ is_nilable }})
         {% elsif member <= String %}
           build_string_schema({{ is_nilable }})
         {% elsif member <= Int8 || member <= Int16 || member <= Int32 || member <= Int64 || member <= UInt8 || member <= UInt16 || member <= UInt32 || member <= UInt64 %}
@@ -118,7 +134,7 @@ module Llamero
         {% elsif member < Array || member < Set %}
           build_array_schema(typeof(Pointer(U).null.value.not_nil!.first), {{ is_nilable }})
         {% elsif member <= Llamero::BaseGrammar %}
-          build_object_ref_schema({{ member }}, {{ is_nilable }})
+          build_object_ref_schema(typeof(Pointer(U).null.value.not_nil!), {{ is_nilable }})
         {% else %}
           # Fallback for unknown types - treat as string
           build_string_schema({{ is_nilable }})
@@ -206,7 +222,7 @@ module Llamero
     end
 
     private def build_object_ref_schema(object_type : V.class, is_nilable : Bool) : JSON::Any forall V
-      definition_name = V.name.split("::").last
+      definition_name = V.name.gsub("::", "_")
 
       unless @definitions.has_key?(definition_name)
         nested_builder = JsonSchemaBuilder(V).new(object_type)

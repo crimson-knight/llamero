@@ -440,7 +440,8 @@ module Llamero::Native
     #
     # Parse failures raise StructuredParseError carrying the raw text, the
     # schema name, and the active adapter stack. Retries can run without
-    # reloading the base model.
+    # reloading the base model. A forced model that writes a number past 40
+    # digits raises GenerationError.
     def chat_structured(
       messages : Array(Message),
       response_schema : T.class,

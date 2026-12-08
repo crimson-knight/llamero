@@ -20,7 +20,7 @@ module Llamero::Native
       message : String,
       @code : String = "native_error",
       @recoverable : Bool = false,
-      @base_model_loaded : Bool = false
+      @base_model_loaded : Bool = false,
     )
       super(message)
     end
@@ -107,7 +107,7 @@ module Llamero::Native
       @raw_text : String,
       @schema_name : String,
       @adapter_stack : AdapterStack? = nil,
-      cause : Exception? = nil
+      cause : Exception? = nil,
     )
       super(message, "structured_parse_failed", recoverable: true, base_model_loaded: true)
       @cause = cause

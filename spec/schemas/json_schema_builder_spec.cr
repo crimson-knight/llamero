@@ -52,6 +52,41 @@ class TestGarageGrammar < Llamero::BaseGrammar
   property headers : Hash(String, String)? = nil
 end
 
+# Shares its name with an enum of llamero's own.
+enum Provider
+  Stripe
+  Paypal
+end
+
+# Shares its name with a class of llamero's own.
+class Message < Llamero::BaseGrammar
+  property subject : String = ""
+end
+
+module TestShop
+  class Item < Llamero::BaseGrammar
+    property price : Int32 = 0
+  end
+end
+
+module TestWarehouse
+  class Item < Llamero::BaseGrammar
+    property shelf : String = ""
+  end
+end
+
+class TestSharedNamesGrammar < Llamero::BaseGrammar
+  property provider : Provider = Provider::Stripe
+  property maybe_provider : Provider? = nil
+  property providers : Array(Provider) = [] of Provider
+  property by_name : Hash(String, Provider) = {} of String => Provider
+  property provider_or_id : Provider | Int32 = 0
+  property providers_or_id : Array(Provider) | Int32 = 0
+  property message : Message? = nil
+  property shop_item : TestShop::Item? = nil
+  property warehouse_item : TestWarehouse::Item? = nil
+end
+
 class TestTreeGrammar < Llamero::BaseGrammar
   property children : Array(TestTreeGrammar) = [] of TestTreeGrammar
   property by_name : Hash(String, TestTreeGrammar) = {} of String => TestTreeGrammar
@@ -194,6 +229,22 @@ describe Llamero::JsonSchemaBuilder do
       schema["$defs"].as_h.keys.sort.should eq(["TestTruckGrammar", "TestVehicleGrammar"])
       schema["$defs"]["TestVehicleGrammar"]["properties"].as_h.keys.should eq(["wheels"])
       schema["$defs"]["TestTruckGrammar"]["properties"].as_h.keys.should eq(["wheels", "bed_length"])
+    end
+
+    it "keeps an app's types apart from llamero's and from each other" do
+      schema = TestSharedNamesGrammar.to_json_schema
+      properties = schema["properties"]
+      provider = %({"type":"string","enum":["stripe","paypal"]})
+
+      properties["provider"].to_json.should eq(provider)
+      properties["maybe_provider"]["enum"].to_json.should eq(%(["stripe","paypal",null]))
+      properties["providers"]["items"].to_json.should eq(provider)
+      properties["by_name"]["additionalProperties"].to_json.should eq(provider)
+      properties["provider_or_id"]["anyOf"].as_a.map(&.to_json).should contain(provider)
+      properties["providers_or_id"]["anyOf"].as_a.map(&.to_json).should contain(%({"type":"array","items":#{provider}}))
+      schema["$defs"]["Message"]["properties"].as_h.keys.should eq(["subject"])
+      schema["$defs"]["TestShop_Item"]["properties"].as_h.keys.should eq(["price"])
+      schema["$defs"]["TestWarehouse_Item"]["properties"].as_h.keys.should eq(["shelf"])
     end
 
     it "describes a type that holds itself" do
