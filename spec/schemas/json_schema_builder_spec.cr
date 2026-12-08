@@ -5,6 +5,24 @@ enum TestTicketStatus
   InProgress
 end
 
+@[Flags]
+enum TestTicketLabels
+  Bug
+  Billing
+end
+
+class TestCollectionGrammar < Llamero::BaseGrammar
+  property maybe_texts : Hash(String, String?) = {} of String => String?
+  property mixed : Hash(String, Int32 | String) = {} of String => Int32 | String
+  property anything : Hash(String, JSON::Any) = {} of String => JSON::Any
+  property unique_names : Set(String) = Set(String).new
+  property labels : TestTicketLabels = TestTicketLabels::None
+  @[JSON::Field(key: "firstName")]
+  property first_name : String = ""
+  @[JSON::Field(ignore: true)]
+  property cache : Hash(String, String) = {} of String => String
+end
+
 class TestTicketGrammar < Llamero::BaseGrammar
   property status : TestTicketStatus = TestTicketStatus::Open
   property previous_status : TestTicketStatus? = nil
@@ -104,6 +122,26 @@ describe Llamero::JsonSchemaBuilder do
 
       properties["counts_by_label"].to_json.should eq(%({"type":"object","additionalProperties":{"type":"integer"}}))
       properties["notes"].to_json.should eq(%({"anyOf":[{"type":"object","additionalProperties":{"type":"string"}},{"type":"null"}]}))
+    end
+
+    it "describes nilable, mixed and free Hash values, sets and flags" do
+      properties = TestCollectionGrammar.to_json_schema["properties"]
+
+      properties["maybe_texts"]["additionalProperties"].to_json.should eq(%({"type":["string","null"]}))
+      properties["mixed"]["type"].should eq("object")
+      properties["anything"]["additionalProperties"].to_json.should eq("{}")
+      properties["unique_names"].to_json.should eq(%({"type":"array","items":{"type":"string"}}))
+      properties["labels"].to_json.should eq(%({"type":"array","items":{"type":"string","enum":["bug","billing"]}}))
+      TestTicketLabels.from_json(%(["bug","billing"])).should eq(TestTicketLabels::All)
+    end
+
+    it "uses each field's JSON name and leaves out ignored fields" do
+      schema = TestCollectionGrammar.to_json_schema
+
+      schema["properties"].as_h.has_key?("firstName").should be_true
+      schema["properties"].as_h.has_key?("first_name").should be_false
+      schema["properties"].as_h.has_key?("cache").should be_false
+      schema["required"].as_a.should contain("firstName")
     end
 
     it "includes schema version" do

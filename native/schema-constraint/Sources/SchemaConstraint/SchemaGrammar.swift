@@ -6,15 +6,18 @@
 /// - An object that declares properties accepts only those properties.
 /// - Whitespace is limited to `maxWhitespace` bytes in a row, and only where
 ///   pretty-printed JSON puts it, so a model cannot loop on spaces.
-/// - Numbers hold at most 18 digits before and after the point, so a model
-///   cannot loop on digits.
+/// - Numbers hold at most 40 digits before and after the point, so a model
+///   cannot loop on digits. That is past every integer type, so a number that
+///   is too long fails to parse instead of losing its last digits.
 /// - Strings are valid UTF-8. `\u` escapes of surrogates are left out, since an
 ///   unpaired one cannot be decoded; those characters are written directly.
 ///
 /// A schema keyword this type cannot enforce is an error, never ignored.
 public final class SchemaGrammar: Sendable {
     static let maxWhitespace: UInt8 = 20
-    static let maxDigits: UInt8 = 18
+    static let maxDigits: UInt8 = 40
+    /// Schemas with overlapping recursive choices keep this many readings alive.
+    static let maxThreads = 128
 
     struct Property {
         /// The JSON-encoded name followed by its closing quote.
@@ -250,7 +253,7 @@ public final class SchemaGrammar: Sendable {
 
     private func emit(_ stack: [Frame], _ out: inout [Thread]) {
         let thread = Thread(stack: stack, whitespace: 0)
-        if out.isEmpty || !out.contains(thread) { out.append(thread) }
+        if out.isEmpty || (out.count < Self.maxThreads && !out.contains(thread)) { out.append(thread) }
     }
 
     // MARK: - Byte tables
@@ -421,10 +424,12 @@ private struct SchemaCompiler {
         if case .array(let values)? = schema["enum"] {
             try requireAlone("enum", with: ["type"])
             guard !values.isEmpty else { throw SchemaError("enum is empty") }
+            for value in values { try Self.requireType(of: value, in: schema) }
             return addLiterals(try values.map(Self.encode))
         }
         if let value = schema["const"] {
             try requireAlone("const", with: ["type"])
+            try Self.requireType(of: value, in: schema)
             return addLiterals([try Self.encode(value)])
         }
 
@@ -452,7 +457,9 @@ private struct SchemaCompiler {
         switch type {
         case "string":
             switch schema["format"]?.stringValue {
-            case nil: return add(.string)
+            case nil:
+                guard schema["format"] == nil else { throw SchemaError("string format must be text") }
+                return add(.string)
             case "date-time": return add(.dateTime)
             case let format?: throw SchemaError("string format \(format) cannot be enforced")
             }
@@ -507,6 +514,25 @@ private struct SchemaCompiler {
         guard case .anyOf(let choices) = rules[index] else { return }
         if visiting.contains(index) { throw SchemaError("schema refers to itself without a value in between") }
         for choice in choices { try rejectEndlessChoice(choice, visiting: visiting.union([index])) }
+    }
+
+    private static func requireType(of value: OrderedJSON, in schema: OrderedJSON) throws {
+        let types: [String]
+        switch schema["type"] {
+        case nil: return
+        case .string(let type)?: types = [type]
+        case .array(let list)?: types = list.compactMap(\.stringValue)
+        default: throw SchemaError("schema type must be text or a list")
+        }
+        let fits: Bool
+        switch value {
+        case .string: fits = types.contains("string")
+        case .bool: fits = types.contains("boolean")
+        case .null: fits = types.contains("null")
+        case .number(let text): fits = types.contains("number") || (types.contains("integer") && Int(text) != nil)
+        case .object, .array: fits = false
+        }
+        if !fits { throw SchemaError("an enum or const value does not match type \(types.joined(separator: ", "))") }
     }
 
     private static func encode(_ value: OrderedJSON) throws -> String {

@@ -397,6 +397,9 @@ module Llamero::Native
       chat_stream(messages, temperature, max_tokens) { }
     end
 
+    # Token limit for forced structured output when the caller gives none.
+    DEFAULT_FORCED_MAX_TOKENS = 4096
+
     # Streaming chat completion. Token deltas are yielded as they arrive and
     # the full response (with metrics) is returned at the end.
     def chat_stream(
@@ -429,8 +432,9 @@ module Llamero::Native
     # the schema, so the model knows what the fields mean.
     #
     # Forcing guarantees the shape, not the values. An answer can still fail
-    # to parse when it runs out of `max_tokens` (see `finish_reason`) or when a
-    # number is too large for its Crystal type. Pass `force_schema: false` to
+    # to parse when it runs out of `max_tokens` or when a number is too large
+    # for its Crystal type. A forced model cannot stop before the JSON is whole,
+    # so `max_tokens` defaults to DEFAULT_FORCED_MAX_TOKENS. Pass `force_schema: false` to
     # only ask for JSON. `NativeChatResponse#schema_forced?` tells which
     # happened; an older installed bridge ignores the request to force.
     #
@@ -447,14 +451,17 @@ module Llamero::Native
       ensure_loaded
       schema_json = T.to_json_schema_string
       prompted = inject_schema_instruction(messages, schema_json)
+      max_tokens ||= DEFAULT_FORCED_MAX_TOKENS if force_schema
       request = build_request(prompted, temperature, max_tokens, structured: true, forced_schema: force_schema ? schema_json : nil)
 
       content, metrics, finish_reason, schema_forced = run_generation(request) { }
 
-      json_text = extract_json(content)
+      # Forced output is the JSON itself. Only a free reply can wrap it in prose
+      # or code fences, and a forced one may hold a fence inside a string.
+      json_text = schema_forced ? content : extract_json(content)
       parsed = begin
         T.from_json(json_text)
-      rescue ex : JSON::ParseException | JSON::SerializableError
+      rescue ex : JSON::ParseException | JSON::SerializableError | ArgumentError | OverflowError | Time::Format::Error
         raise StructuredParseError.new(
           "Failed to parse model output into #{T.name}#{" (it ran out of max_tokens)" if finish_reason == "length"}: #{ex.message}",
           raw_text: content,

@@ -38,20 +38,22 @@ module Llamero
       required = [] of JSON::Any
 
       {% begin %}
-        {% for ivar in T.instance_vars %}
+        {% for ivar in T.instance_vars.reject { |candidate| (field = candidate.annotation(::JSON::Field)) && (field[:ignore] || field[:ignore_deserialize]) } %}
+          {% field = ivar.annotation(::JSON::Field) %}
+          {% json_name = ((field && field[:key]) || ivar.name).id.stringify %}
           {% resolved_type = ivar.type.resolve %}
           {% is_nilable = resolved_type.nilable? %}
           {% non_nil_type = resolved_type.union_types.reject { |t| t == Nil }.first %}
 
           # Add to properties
-          properties[{{ ivar.name.stringify }}] = build_type_schema(
+          properties[{{ json_name }}] = build_type_schema(
             {{ non_nil_type }},
             {{ is_nilable }}
           )
 
           # Add to required array if not nilable
           {% unless is_nilable %}
-            required << JSON::Any.new({{ ivar.name.stringify }})
+            required << JSON::Any.new({{ json_name }})
           {% end %}
         {% end %}
       {% end %}
@@ -96,9 +98,11 @@ module Llamero
         build_datetime_schema({{ is_nilable }})
       {% elsif resolved < Enum && !resolved.annotation(Flags) %}
         build_enum_schema({{ resolved.constants.map(&.stringify.underscore) }}, {{ is_nilable }})
+      {% elsif resolved < Enum %}
+        build_flags_schema({{ resolved.constants.map(&.stringify.underscore).reject { |name| name == "none" || name == "all" } }}, {{ is_nilable }})
       {% elsif resolved < Hash %}
         build_hash_schema({{ type }}, {{ is_nilable }})
-      {% elsif resolved < Array %}
+      {% elsif resolved < Array || resolved < Set %}
         build_array_schema({{ type }}, {{ is_nilable }})
       {% elsif resolved <= Llamero::BaseGrammar %}
         build_object_ref_schema({{ type }}, {{ is_nilable }})
@@ -160,11 +164,24 @@ module Llamero
       JSON::Any.new({"type" => type, "enum" => JSON::Any.new(list_of_values)})
     end
 
+    # A flags enum is written as a list of member names.
+    private def build_flags_schema(list_of_names : Array(String), is_nilable : Bool) : JSON::Any
+      list_schema = JSON::Any.new({"type" => JSON::Any.new("array"), "items" => build_enum_schema(list_of_names, false)})
+      return list_schema unless is_nilable
+      JSON::Any.new({"anyOf" => JSON::Any.new([list_schema, JSON::Any.new({"type" => JSON::Any.new("null")})])})
+    end
+
     # A Crystal Hash is an object with free-form keys and one kind of value.
+    # OpenAI's strict mode has no such object and refuses the request.
     private macro build_hash_schema(hash_type, is_nilable)
+      {% value_type = hash_type.resolve.type_vars.last %}
       hash_schema = JSON::Any.new({
         "type"                 => JSON::Any.new("object"),
-        "additionalProperties" => build_type_schema({{ hash_type.resolve.type_vars.last }}, false),
+        {% if value_type == JSON::Any %}
+          "additionalProperties" => JSON::Any.new({} of String => JSON::Any),
+        {% else %}
+          "additionalProperties" => build_type_schema({{ value_type.union_types.reject { |type| type == Nil }.first }}, {{ value_type.nilable? }}),
+        {% end %}
       })
       {% if is_nilable %}
         JSON::Any.new({

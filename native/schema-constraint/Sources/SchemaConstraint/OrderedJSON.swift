@@ -52,7 +52,7 @@ private struct OrderedJSONParser {
 
     private mutating func expect(_ text: String) throws {
         let expected = Array(text.utf8)
-        guard bytes[position...].starts(with: expected) else { throw malformed() }
+        guard position <= bytes.count, bytes[position...].starts(with: expected) else { throw malformed() }
         position += expected.count
     }
 

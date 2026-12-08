@@ -6,8 +6,8 @@ schema in the prompt and parses the reply. A run passes when every field is righ
 
 ## What it shows
 
-- Forced output was readable in all but 2 of 583 tries; those 2 ran out of tokens.
-- Small models gain the most: Gemma 3 1B went from 0 to 24 and 25 of 25 on
+- Forced output was readable in all but 3 of 568 tries; those 3 ran out of tokens.
+- Small models gain the most: Gemma 3 1B went from 0 to 24 and 23 of 25 on
   contact and ticket extraction.
 - The 1.5B and 30B coders already write good JSON. Forcing costs them 4 to 14% of
   generation speed. The 1.5B still finishes extraction sooner, because forced
@@ -21,7 +21,7 @@ schema in the prompt and parses the reply. A run passes when every field is righ
   the same mistake is unreadable JSON. Gemma 3 1B did this on the code task.
 - The code task checks for a `def` line and a line break, not working Crystal.
 - Forcing fixes the shape, not the values: Gemma 3 1B got the invoice wrong in
-  every forced run, in JSON that parsed.
+  13 of 25 forced runs, in JSON that parsed.
 
 ## Raw output
 
@@ -36,14 +36,14 @@ ticket   asked   passed 20/25  first try 13/25  unreadable 23/46  2642 ms per ru
 code     forced  passed 0/25  first try 0/25  unreadable 2/75  953 ms per run  78 tokens per try  249.2 tokens/s
 code     asked   passed 8/25  first try 3/25  unreadable 52/65  4337 ms per run  559 tokens per try  336.5 tokens/s
 mlx-community--gemma-3-1b-it-4bit, 25 runs per row, up to 3 tries each, temperature 0.7
-invoice  forced  passed 0/25  first try 0/25  unreadable 0/75  1919 ms per run  45 tokens per try  149.9 tokens/s
-invoice  asked   passed 0/25  first try 0/25  unreadable 72/75  1917 ms per run  58 tokens per try  190.5 tokens/s
-contact  forced  passed 24/25  first try 17/25  unreadable 0/37  983 ms per run  40 tokens per try  153.4 tokens/s
-contact  asked   passed 0/25  first try 0/25  unreadable 75/75  1877 ms per run  39 tokens per try  174.8 tokens/s
-ticket   forced  passed 25/25  first try 21/25  unreadable 0/31  1012 ms per run  56 tokens per try  163.0 tokens/s
-ticket   asked   passed 0/25  first try 0/25  unreadable 75/75  2325 ms per run  57 tokens per try  189.5 tokens/s
-code     forced  passed 1/25  first try 1/25  unreadable 0/73  1606 ms per run  33 tokens per try  153.5 tokens/s
-code     asked   passed 9/25  first try 2/25  unreadable 42/68  2736 ms per run  138 tokens per try  204.4 tokens/s
+invoice  forced  passed 12/25  first try 6/25  unreadable 0/58  1479 ms per run  47 tokens per try  159.0 tokens/s
+invoice  asked   passed 0/25  first try 0/25  unreadable 70/75  1926 ms per run  59 tokens per try  190.3 tokens/s
+contact  forced  passed 24/25  first try 18/25  unreadable 0/36  960 ms per run  40 tokens per try  153.0 tokens/s
+contact  asked   passed 0/25  first try 0/25  unreadable 75/75  1882 ms per run  39 tokens per try  174.3 tokens/s
+ticket   forced  passed 23/25  first try 14/25  unreadable 0/39  1318 ms per run  61 tokens per try  164.1 tokens/s
+ticket   asked   passed 0/25  first try 0/25  unreadable 75/75  2335 ms per run  57 tokens per try  189.2 tokens/s
+code     forced  passed 5/25  first try 3/25  unreadable 1/68  1693 ms per run  47 tokens per try  160.4 tokens/s
+code     asked   passed 5/25  first try 2/25  unreadable 46/68  2564 ms per run  124 tokens per try  203.2 tokens/s
 qwen25-coder-15b-mlx, 25 runs per row, up to 3 tries each, temperature 0.7
 invoice  forced  passed 25/25  first try 25/25  unreadable 0/25  383 ms per run  38 tokens per try  104.3 tokens/s
 invoice  asked   passed 25/25  first try 24/25  unreadable 0/26  454 ms per run  51 tokens per try  119.8 tokens/s

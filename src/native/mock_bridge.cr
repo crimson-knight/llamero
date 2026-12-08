@@ -38,8 +38,11 @@ module Llamero::Native
     # empty, a deterministic default response is generated instead.
     getter scripted_responses = [] of String
 
-    # Every generation request received, so specs can check what was sent.
-    getter list_of_generation_requests = [] of JSON::Any
+    # The latest generation request, so specs can check what was sent.
+    getter last_generation_request : JSON::Any? = nil
+
+    # Scripts responses as if the bridge had forced the schema.
+    property? claims_schema_forced = false
 
     # Failure knobs: set to true to make the next matching call emit an
     # error event (the knob resets automatically).
@@ -147,7 +150,7 @@ module Llamero::Native
       end
 
       request = JSON.parse(request_json)
-      @list_of_generation_requests << request
+      @last_generation_request = request
       structured = request["structured"]?.try(&.as_bool) || false
       delta_event = structured ? "structured_json_delta" : "token_delta"
 
@@ -161,7 +164,7 @@ module Llamero::Native
 
       emit(on_event, state, session, {
         "event" => "generation_completed", "finish_reason" => "stop",
-        "schema_forced" => false,
+        "schema_forced" => claims_schema_forced?,
         "input_tokens" => input_tokens, "output_tokens" => chunks.size,
         "tokens_per_second" => TOKENS_PER_SEC, "time_to_first_token_ms" => TTFT_MS,
         "total_time_ms" => TOTAL_TIME_MS,

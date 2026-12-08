@@ -130,6 +130,7 @@ Rules for schema classes:
 - Forcing guarantees the shape, not the values. `response.schema_forced?` is
   true when the bridge enforced it; rebuild an older bridge with `build.sh`.
   `force_schema: false` only asks for JSON.
+- `max_tokens` defaults to 4096 for forced output; raise it for long answers.
 - An answer that runs out of `max_tokens`, or holds a number too large for its
   Crystal type, raises `Llamero::Native::StructuredParseError` with the raw text
   in `error.raw_text`. Retry by calling `chat_structured` again — the

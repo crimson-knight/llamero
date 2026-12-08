@@ -117,10 +117,14 @@ extension TokenVocabulary {
 
         let decoders = Self.decoderTypes(tokenizer["decoder"])
         let decode: (String) -> [UInt8]?
+        // Added tokens are plain text, except that SentencePiece models write
+        // their spaces as U+2581 there too (Gemma's indentation tokens).
+        var decodeAdded: (String) -> [UInt8]? = { Array($0.utf8) }
         if decoders.contains("ByteLevel") {
             decode = Self.byteLevelBytes
         } else if !decoders.isDisjoint(with: ["ByteFallback", "Metaspace"]) {
             decode = Self.sentencePieceBytes
+            decodeAdded = Self.sentencePieceBytes
         } else {
             throw SchemaError("tokenizer decoder \(decoders.sorted().joined(separator: ", ")) is not supported")
         }
@@ -133,7 +137,7 @@ extension TokenVocabulary {
             if added["special"] as? Bool == true || content.hasPrefix("<") || content.hasPrefix("[") {
                 controlIDs.insert(id)
             } else {
-                tokens[id] = Array(content.utf8)
+                tokens[id] = decodeAdded(content)
             }
         }
         // NSDictionary keeps tokens apart that Swift's String calls equal, such

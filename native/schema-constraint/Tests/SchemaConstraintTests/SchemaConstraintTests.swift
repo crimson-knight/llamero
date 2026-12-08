@@ -55,8 +55,8 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
     }
 
     @Test func numbersAreValidAndBounded() throws {
-        try expectAccepted(#"{"type":"integer"}"#, "0", "-12", "123456789012345678")
-        try expectRefused(#"{"type":"integer"}"#, "01", "-", "1.0", "1e5", "+1", "1234567890123456789")
+        try expectAccepted(#"{"type":"integer"}"#, "0", "-12", "1234567890123456789", "18446744073709551615")
+        try expectRefused(#"{"type":"integer"}"#, "01", "-", "1.0", "1e5", "+1", String(repeating: "9", count: 41))
         try expectAccepted(#"{"type":"number"}"#, "0.25", "-1E+10", "3")
         try expectRefused(#"{"type":"number"}"#, "1.", ".5", "1e", "1e100", "00")
     }
@@ -90,7 +90,8 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
             #"{"type":"string","pattern":"a+"}"#, #"{"type":"string","maxLength":5}"#, #"{"type":"integer","minimum":1}"#,
             #"{"type":"integer","format":"int32"}"#, #"{"type":"string","format":"email"}"#,
             #"{"type":"object","properties":{},"required":["ghost"]}"#, ##"{"$ref":"#/$defs/None"}"##,
-            ##"{"anyOf":[{"$ref":"#"}]}"##, #"{"type":"wish"}"#, "[]", "{", "",
+            ##"{"anyOf":[{"$ref":"#"}]}"##, #"{"type":"wish"}"#, "[]", "{", "", "{\"a\\",
+            #"{"type":"string","enum":["a",1]}"#, #"{"type":"string","format":5}"#, #"{"type":"integer","const":1.5}"#,
         ] {
             #expect(throws: SchemaError.self, "compiled \(schema)") { try SchemaGrammar(schema: schema) }
         }
@@ -141,7 +142,6 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
         struct Address: Decodable { let city: String }
         struct Person: Decodable {
             let zip: String
-            let age: Int
             let email: String?
             let tags: [String]
             let home: Address?
@@ -166,9 +166,11 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
             }
             try #require(grammar.isComplete(state))
             _ = try JSONDecoder().decode(Person.self, from: Data(bytes))
-            // Read apart: JSONDecoder refuses valid numbers such as 0.00E15.
-            let score = try OrderedJSON.parse(String(decoding: bytes, as: UTF8.self))["score"]
-            guard case .number? = score else { Issue.record("score is not a number"); return }
+            // Read apart: JSONDecoder refuses 0.00E15 and integers past Int.
+            let object = try OrderedJSON.parse(String(decoding: bytes, as: UTF8.self))
+            for name in ["age", "score"] {
+                guard case .number? = object[name] else { Issue.record("\(name) is not a number"); return }
+            }
         }
     }
 
@@ -185,6 +187,10 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
         try #"{"decoder":{"type":"Sequence","decoders":[{"type":"ByteLevel"}]},"added_tokens":[{"id":2,"content":"<|im_end|>","special":true},{"id":3,"content":"<think>","special":false},{"id":4,"content":"\n\n","special":false}],"model":{"vocab":{"Ġa":0,"b":1,"<think>":3}}}"#
             .write(to: file, atomically: true, encoding: .utf8)
         #expect(try TokenVocabulary(modelDirectory: directory).bytesByID == [0: [0x20, 0x61], 1: [0x62], 4: [0x0A, 0x0A]])
+        // Gemma keeps runs of spaces as added tokens written with U+2581.
+        try #"{"decoder":{"type":"Sequence","decoders":[{"type":"Replace"},{"type":"ByteFallback"}]},"added_tokens":[{"id":7,"content":"▁▁▁▁","special":false}],"model":{"vocab":{"▁a":0,"▁▁▁▁":7}}}"#
+            .write(to: file, atomically: true, encoding: .utf8)
+        #expect(try TokenVocabulary(modelDirectory: directory).bytesByID == [0: [0x20, 0x61], 7: [0x20, 0x20, 0x20, 0x20]])
         try #"{"decoder":{"type":"WordPiece"},"model":{"vocab":{}}}"#.write(to: file, atomically: true, encoding: .utf8)
         #expect(throws: SchemaError.self) { try TokenVocabulary(modelDirectory: directory) }
     }

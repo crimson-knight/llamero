@@ -21,15 +21,16 @@ final class SchemaMasks {
         self.grammar = try SchemaGrammar(schema: schema)
     }
 
-    func mask(_ state: SchemaGrammar.State, stopTokens: Set<Int>, width: Int) -> MLXArray {
+    /// Nil when the value is still open and no token of this vocabulary fits.
+    func mask(_ state: SchemaGrammar.State, stopTokens: Set<Int>, width: Int) -> MLXArray? {
         if let known = masks[state] { return known }
         var allowed = [Bool](repeating: false, count: width)
         let tokens = vocabulary.allowedTokens(grammar, state)
         for token in tokens where token < width { allowed[token] = true }
-        // No token fits only once the value is closed: then the model must stop.
-        if tokens.isEmpty || grammar.isComplete(state) {
-            for token in stopTokens where token < width { allowed[token] = true }
-        }
+        // The model may stop exactly when the value is whole.
+        let isComplete = grammar.isComplete(state)
+        for token in stopTokens where token < width { allowed[token] = isComplete }
+        guard allowed.contains(true) else { return nil }
         if masks.count >= Self.maxMasks { masks.removeAll() }
         let mask = MLXArray(allowed)
         masks[state] = mask
@@ -44,6 +45,7 @@ final class SchemaLogitProcessor: LogitProcessor {
     private let stopTokens: Set<Int>
     private var state: SchemaGrammar.State
     private var sampled: MLXArray?
+    private(set) var isStuck = false
 
     init(masks: SchemaMasks, stopTokens: Set<Int>) {
         self.masks = masks
@@ -59,7 +61,10 @@ final class SchemaLogitProcessor: LogitProcessor {
             if stopTokens.contains(token) { return logits }
             state = masks.grammar.advance(state, bytes: masks.vocabulary.bytesByID[token] ?? [])
         }
-        let mask = masks.mask(state, stopTokens: stopTokens, width: logits.dim(-1))
+        guard let mask = masks.mask(state, stopTokens: stopTokens, width: logits.dim(-1)) else {
+            isStuck = true
+            return logits
+        }
         return MLX.where(mask, logits, MLXArray(-Float.infinity).asType(logits.dtype))
     }
 
@@ -82,9 +87,12 @@ func generateForced(
     input: LMInput, parameters: GenerateParameters, context: ModelContext, masks: SchemaMasks,
     onText: (String) -> Void
 ) async throws -> GenerateCompletionInfo? {
+    let stopTokens = stopTokenIDs(context)
+    guard !stopTokens.isEmpty else { throw BridgeError(message: "forced structured output needs a model with a stop token") }
+    let processor = SchemaLogitProcessor(masks: masks, stopTokens: stopTokens)
     let iterator = try TokenIterator(
         input: input, model: context.model,
-        processor: SchemaLogitProcessor(masks: masks, stopTokens: stopTokenIDs(context)),
+        processor: processor,
         sampler: parameters.sampler(), prefillStepSize: parameters.prefillStepSize, maxTokens: parameters.maxTokens)
     let (stream, _) = generateTokenTask(
         promptTokenCount: input.text.tokens.size, modelConfiguration: context.configuration,
@@ -93,6 +101,7 @@ func generateForced(
     var completion: GenerateCompletionInfo?
     var unsent: [UInt8] = []
     for await generation in stream {
+        if processor.isStuck { throw BridgeError(message: "no token of this model fits the schema here") }
         switch generation {
         case .token(let token):
             unsent += masks.vocabulary.bytesByID[token] ?? []
