@@ -266,9 +266,10 @@ describe Llamero::Native::ModelSession do
       session = build_runtime(bridge).start_session
       session.load_model
 
-      expect_raises(Llamero::Native::StructuredParseError) do
+      error = expect_raises(Llamero::Native::StructuredParseError) do
         session.chat_structured([Llamero::Message.user("When?")], TestAppointmentGrammar)
       end
+      error.cause.should_not be_nil
     end
 
     it "extracts JSON wrapped in code fences or prose" do

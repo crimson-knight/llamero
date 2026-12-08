@@ -6,9 +6,8 @@
 /// - An object that declares properties accepts only those properties.
 /// - Whitespace is limited to `maxWhitespace` bytes in a row, and only where
 ///   pretty-printed JSON puts it, so a model cannot loop on spaces.
-/// - Numbers hold at most 40 digits before and after the point, so a model
-///   cannot loop on digits. That is past every integer type, so a number that
-///   is too long fails to parse instead of losing its last digits.
+/// - Numbers hold at most `maxDigits` digits after the point. A longer whole
+///   part or exponent gives up (see `State.hasGivenUp`), never cuts the number.
 /// - Strings are valid UTF-8. `\u` escapes of surrogates are left out, since an
 ///   unpaired one cannot be decoded; those characters are written directly.
 ///
@@ -16,7 +15,7 @@
 public final class SchemaGrammar: Sendable {
     static let maxWhitespace: UInt8 = 20
     static let maxDigits: UInt8 = 40
-    /// Schemas with overlapping recursive choices keep this many readings alive.
+    /// A schema whose `anyOf` choices overlap more than this gives up.
     static let maxThreads = 128
 
     struct Property {
@@ -50,18 +49,21 @@ public final class SchemaGrammar: Sendable {
     /// One unfinished piece of JSON. A thread's stack holds the innermost last.
     enum Frame: Hashable {
         case value(Int)
-        case literal(Int, position: Int)
+        /// `typed` is the first literal of the rule that fits the text so far.
+        case literal(rule: Int, typed: Int, position: Int)
         case string(utf8: UInt8)
         case escape
         case hex(left: UInt8, afterD: Bool)
         case number(NumberPhase, digits: UInt8, isInteger: Bool)
         case dateTime(position: UInt8, previous: UInt8)
         case beforeKey(Int, next: Int, mayClose: Bool)
-        case key(Int, property: Int, position: Int)
+        /// `typed` is the first property from `next` on that fits the text so far.
+        case key(Int, next: Int, typed: Int, position: Int)
         case colon(value: Int)
         case afterMember(Int, next: Int)
         case arrayStart(item: Int)
         case afterItem(item: Int)
+        case numberTooLong
     }
 
     struct Thread: Hashable {
@@ -73,7 +75,10 @@ public final class SchemaGrammar: Sendable {
     /// alive only while alternatives share a beginning.
     public struct State: Hashable {
         var threads: [Thread]
-        public var isDead: Bool { threads.isEmpty }
+        /// The text went past what the checker can follow: an overlong number
+        /// or too many overlapping choices. The caller must report an error.
+        public internal(set) var hasGivenUp = false
+        public var isDead: Bool { threads.isEmpty && !hasGivenUp }
     }
 
     let rules: [Rule]
@@ -109,8 +114,12 @@ public final class SchemaGrammar: Sendable {
     }
 
     public func advance(_ state: State, _ byte: UInt8) -> State {
+        if state.hasGivenUp { return state }
         var next: [Thread] = []
         for thread in state.threads { step(thread, byte, &next) }
+        if next.count > Self.maxThreads || next.contains(where: { $0.stack.last == .numberTooLong }) {
+            return State(threads: [], hasGivenUp: true)
+        }
         return State(threads: next)
     }
 
@@ -147,9 +156,8 @@ public final class SchemaGrammar: Sendable {
             if acceptWhitespace() { return }
             begin(rule, byte, under: Array(thread.stack.dropLast()), &out)
 
-        case .literal(let id, let position):
-            guard literals[id][position] == byte else { return }
-            if position + 1 == literals[id].count { replaceTop() } else { replaceTop(.literal(id, position: position + 1)) }
+        case .literal(let rule, let typed, let position):
+            continueLiteral(rule, typed: typed, position, byte, under: Array(thread.stack.dropLast()), &out)
 
         case .string(let utf8):
             if utf8 == 0, byte == UInt8(ascii: "\"") { return replaceTop() }
@@ -169,6 +177,7 @@ public final class SchemaGrammar: Sendable {
 
         case .number(let phase, let digits, let isInteger):
             if let next = Self.nextNumber(phase, digits, isInteger, byte) { return replaceTop(next) }
+            if Self.isDigit(byte), phase == .integer || phase == .exponent { return replaceTop(.numberTooLong) }
             // A number has no closing mark: this byte belongs to what follows it.
             if Self.canEnd(phase) {
                 step(Thread(stack: Array(thread.stack.dropLast()), whitespace: 0), byte, &out)
@@ -187,16 +196,20 @@ public final class SchemaGrammar: Sendable {
             if let freeValue = object.freeValue {
                 return replaceTop(.afterMember(id, next: next), .colon(value: freeValue), .string(utf8: 0))
             }
-            for index in next..<object.properties.count {
-                replaceTop(.key(id, property: index, position: 0))
-                if object.properties[index].isRequired { break }
-            }
+            if next < object.properties.count { replaceTop(.key(id, next: next, typed: next, position: 0)) }
 
-        case .key(let id, let index, let position):
-            let property = objects[id].properties[index]
-            guard property.encodedName[position] == byte else { return }
-            if position + 1 < property.encodedName.count { return replaceTop(.key(id, property: index, position: position + 1)) }
-            replaceTop(.afterMember(id, next: index + 1), .colon(value: property.value))
+        case .key(let id, let next, let typed, let position):
+            let properties = objects[id].properties
+            let soFar = properties[typed].encodedName.prefix(position)
+            // Optional properties may be skipped, up to the next required one.
+            for index in next..<properties.count {
+                let name = properties[index].encodedName
+                if name.count > position, name[position] == byte, name.prefix(position) == soFar {
+                    if position + 1 < name.count { return replaceTop(.key(id, next: next, typed: index, position: position + 1)) }
+                    return replaceTop(.afterMember(id, next: index + 1), .colon(value: properties[index].value))
+                }
+                if properties[index].isRequired { return }
+            }
 
         case .colon(let value):
             if byte == UInt8(ascii: ":") { replaceTop(.value(value)) }
@@ -219,6 +232,21 @@ public final class SchemaGrammar: Sendable {
             if acceptWhitespace() { return }
             if byte == UInt8(ascii: ","), thread.whitespace == 0 { return replaceTop(.afterItem(item: item), .value(item)) }
             if byte == UInt8(ascii: "]") { replaceTop() }
+
+        case .numberTooLong:
+            return
+        }
+    }
+
+    /// Literals that share a beginning are followed together, so an enum of any
+    /// size is one thread. Two threads remain where one number begins another.
+    private func continueLiteral(_ rule: Int, typed: Int, _ position: Int, _ byte: UInt8, under stack: [Frame], _ out: inout [Thread]) {
+        guard case .literals(let ids) = rules[rule] else { return }
+        let soFar = literals[typed].prefix(position)
+        let fitting = ids.filter { literals[$0].count > position && literals[$0][position] == byte && literals[$0].prefix(position) == soFar }
+        if fitting.contains(where: { literals[$0].count == position + 1 }) { emit(stack, &out) }
+        if let longer = fitting.first(where: { literals[$0].count > position + 1 }) {
+            emit(stack + [.literal(rule: rule, typed: longer, position: position + 1)], &out)
         }
     }
 
@@ -239,9 +267,7 @@ public final class SchemaGrammar: Sendable {
             default: return
             }
         case .literals(let ids):
-            for id in ids where literals[id][0] == byte {
-                emit(literals[id].count == 1 ? stack : stack + [.literal(id, position: 1)], &out)
-            }
+            continueLiteral(rule, typed: ids[0], 0, byte, under: stack, &out)
         case .object(let id):
             if byte == UInt8(ascii: "{") { emit(stack + [.beforeKey(id, next: 0, mayClose: true)], &out) }
         case .array(let item):
@@ -253,7 +279,7 @@ public final class SchemaGrammar: Sendable {
 
     private func emit(_ stack: [Frame], _ out: inout [Thread]) {
         let thread = Thread(stack: stack, whitespace: 0)
-        if out.isEmpty || (out.count < Self.maxThreads && !out.contains(thread)) { out.append(thread) }
+        if out.isEmpty || !out.contains(thread) { out.append(thread) }
     }
 
     // MARK: - Byte tables
@@ -296,10 +322,9 @@ public final class SchemaGrammar: Sendable {
             switch phase {
             case .minus: return to(byte == 0x30 ? .zero : .integer, 1)
             case .zero: return nil
-            case .integer, .fraction: return digits < maxDigits ? to(phase, digits + 1) : nil
+            case .integer, .fraction, .exponent: return digits < maxDigits ? to(phase, digits + 1) : nil
             case .point: return to(.fraction, 1)
             case .exponentMark, .exponentSign: return to(.exponent, 1)
-            case .exponent: return digits < 2 ? to(.exponent, digits + 1) : nil
             }
         }
         if isInteger { return nil }
@@ -410,20 +435,21 @@ private struct SchemaCompiler {
             if !others.isEmpty { throw SchemaError("schema keyword \(key) cannot be combined with \(others.sorted().joined(separator: ", "))") }
         }
 
-        if let path = schema["$ref"]?.stringValue {
+        if let target = schema["$ref"] {
             try requireAlone("$ref")
+            guard let path = target.stringValue else { throw SchemaError("$ref must be text") }
             return try reference(path)
         }
-        if case .array(let options)? = schema["anyOf"] {
+        if let anyOf = schema["anyOf"] {
             try requireAlone("anyOf")
-            guard !options.isEmpty else { throw SchemaError("anyOf is empty") }
+            guard case .array(let options) = anyOf, !options.isEmpty else { throw SchemaError("anyOf must be a list with choices") }
             var choices: [Int] = []
             for option in options { choices.append(try compile(option)) }
             return add(.anyOf(choices))
         }
-        if case .array(let values)? = schema["enum"] {
+        if let list = schema["enum"] {
             try requireAlone("enum", with: ["type"])
-            guard !values.isEmpty else { throw SchemaError("enum is empty") }
+            guard case .array(let values) = list, !values.isEmpty else { throw SchemaError("enum must be a list with values") }
             for value in values { try Self.requireType(of: value, in: schema) }
             return addLiterals(try values.map(Self.encode))
         }
@@ -475,9 +501,13 @@ private struct SchemaCompiler {
 
     private mutating func compileObject(_ schema: OrderedJSON) throws -> Int {
         var requiredNames: Set<String> = []
-        if case .array(let names)? = schema["required"] { requiredNames = Set(names.compactMap(\.stringValue)) }
+        if let required = schema["required"] {
+            guard case .array(let names) = required, names.allSatisfy({ $0.stringValue != nil }) else { throw SchemaError("required must be a list of names") }
+            requiredNames = Set(names.compactMap(\.stringValue))
+        }
         var properties: [SchemaGrammar.Property] = []
-        if case .object(let members)? = schema["properties"] {
+        if let declared = schema["properties"] {
+            guard case .object(let members) = declared else { throw SchemaError("properties must be an object") }
             for (name, value) in members {
                 let encodedName = Array(Self.encode(name).utf8.dropFirst())
                 properties.append(.init(encodedName: encodedName, value: try compile(value), isRequired: requiredNames.contains(name)))
@@ -492,8 +522,10 @@ private struct SchemaCompiler {
         case .object?:
             guard properties.isEmpty else { throw SchemaError("additionalProperties cannot be combined with properties") }
             freeValue = try schema["additionalProperties"].map { try compile($0) }
-        default:
+        case nil, .bool(true)?:
             if properties.isEmpty { freeValue = anyValue() }
+        default:
+            throw SchemaError("additionalProperties must be a schema, true or false")
         }
         objects.append(.init(properties: properties, freeValue: freeValue))
         return add(.object(objects.count - 1))

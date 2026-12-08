@@ -5,6 +5,7 @@ import Foundation
 import MLX
 import MLXLMCommon
 import SchemaConstraint
+import os
 
 /// One schema against one model's vocabulary, with the token masks worked out
 /// so far. A session keeps the last one, so repeated calls reuse its masks.
@@ -45,7 +46,10 @@ final class SchemaLogitProcessor: LogitProcessor {
     private let stopTokens: Set<Int>
     private var state: SchemaGrammar.State
     private var sampled: MLXArray?
-    private(set) var isStuck = false
+    /// Why the output can no longer be forced. Written by the generation task
+    /// and read by the one that receives its tokens.
+    private let problemLock = OSAllocatedUnfairLock<String?>(initialState: nil)
+    var problem: String? { problemLock.withLock { $0 } }
 
     init(masks: SchemaMasks, stopTokens: Set<Int>) {
         self.masks = masks
@@ -56,19 +60,27 @@ final class SchemaLogitProcessor: LogitProcessor {
     func prompt(_ prompt: MLXArray) {}
 
     func process(logits: MLXArray) -> MLXArray {
+        if problem != nil { return logits }
         if let token = sampled?.item(Int.self) {
             // The iterator runs one step past the stop token; that step is unused.
             if stopTokens.contains(token) { return logits }
             state = masks.grammar.advance(state, bytes: masks.vocabulary.bytesByID[token] ?? [])
         }
+        if state.hasGivenUp {
+            return giveUp("the model wrote a number past 40 digits, or the schema has too many overlapping choices", logits)
+        }
         guard let mask = masks.mask(state, stopTokens: stopTokens, width: logits.dim(-1)) else {
-            isStuck = true
-            return logits
+            return giveUp("no token of this model fits the schema here", logits)
         }
         return MLX.where(mask, logits, MLXArray(-Float.infinity).asType(logits.dtype))
     }
 
     func didSample(token: MLXArray) { sampled = token }
+
+    private func giveUp(_ reason: String, _ logits: MLXArray) -> MLXArray {
+        problemLock.withLock { $0 = reason }
+        return logits
+    }
 }
 
 /// The ids generation stops on, the same set MLXLMCommon's loop checks.
@@ -94,14 +106,19 @@ func generateForced(
         input: input, model: context.model,
         processor: processor,
         sampler: parameters.sampler(), prefillStepSize: parameters.prefillStepSize, maxTokens: parameters.maxTokens)
-    let (stream, _) = generateTokenTask(
+    let (stream, task) = generateTokenTask(
         promptTokenCount: input.text.tokens.size, modelConfiguration: context.configuration,
         tokenizer: context.tokenizer, iterator: iterator)
 
     var completion: GenerateCompletionInfo?
     var unsent: [UInt8] = []
     for await generation in stream {
-        if processor.isStuck { throw BridgeError(message: "no token of this model fits the schema here") }
+        if let problem = processor.problem {
+            // The model must be idle again before the next call can use it.
+            task.cancel()
+            await task.value
+            throw BridgeError(message: "forced structured output stopped: \(problem)")
+        }
         switch generation {
         case .token(let token):
             unsent += masks.vocabulary.bytesByID[token] ?? []

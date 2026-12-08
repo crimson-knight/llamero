@@ -31,6 +31,18 @@ module Llamero
     # Build the JSON Schema for the class
     def build : Hash(String, JSON::Any)
       @schema["$schema"] = JSON::Any.new("http://json-schema.org/draft-07/schema#")
+      add_object_schema
+
+      # Add definitions if any nested objects were encountered
+      unless @definitions.empty?
+        @schema["$defs"] = JSON::Any.new(@definitions)
+      end
+
+      @schema
+    end
+
+    # Describes the class itself, without the parts only a whole document has.
+    protected def add_object_schema : Hash(String, JSON::Any)
       @schema["title"] = JSON::Any.new(T.name.split("::").last)
       @schema["type"] = JSON::Any.new("object")
 
@@ -41,18 +53,11 @@ module Llamero
         {% for ivar in T.instance_vars.reject { |candidate| (field = candidate.annotation(::JSON::Field)) && (field[:ignore] || field[:ignore_deserialize]) } %}
           {% field = ivar.annotation(::JSON::Field) %}
           {% json_name = ((field && field[:key]) || ivar.name).id.stringify %}
-          {% resolved_type = ivar.type.resolve %}
-          {% is_nilable = resolved_type.nilable? %}
-          {% non_nil_type = resolved_type.union_types.reject { |t| t == Nil }.first %}
 
-          # Add to properties
-          properties[{{ json_name }}] = build_type_schema(
-            {{ non_nil_type }},
-            {{ is_nilable }}
-          )
+          properties[{{ json_name }}] = build_type_schema({{ ivar.type }})
 
           # Add to required array if not nilable
-          {% unless is_nilable %}
+          {% unless ivar.type.nilable? %}
             required << JSON::Any.new({{ json_name }})
           {% end %}
         {% end %}
@@ -61,12 +66,6 @@ module Llamero
       @schema["properties"] = JSON::Any.new(properties)
       @schema["required"] = JSON::Any.new(required) unless required.empty?
       @schema["additionalProperties"] = JSON::Any.new(false)
-
-      # Add definitions if any nested objects were encountered
-      unless @definitions.empty?
-        @schema["$defs"] = JSON::Any.new(@definitions)
-      end
-
       @schema
     end
 
@@ -83,33 +82,56 @@ module Llamero
       build.to_json
     end
 
-    # Build schema for a specific type
-    private macro build_type_schema(type, is_nilable)
-      {% resolved = type.resolve %}
-      {% if resolved <= String %}
-        build_string_schema({{ is_nilable }})
-      {% elsif resolved <= Int8 || resolved <= Int16 || resolved <= Int32 || resolved <= Int64 || resolved <= UInt8 || resolved <= UInt16 || resolved <= UInt32 || resolved <= UInt64 %}
-        build_integer_schema({{ is_nilable }})
-      {% elsif resolved <= Float32 || resolved <= Float64 %}
-        build_number_schema({{ is_nilable }})
-      {% elsif resolved <= Bool %}
-        build_boolean_schema({{ is_nilable }})
-      {% elsif resolved <= Time %}
-        build_datetime_schema({{ is_nilable }})
-      {% elsif resolved < Enum && !resolved.annotation(Flags) %}
-        build_enum_schema({{ resolved.constants.map(&.stringify.underscore) }}, {{ is_nilable }})
-      {% elsif resolved < Enum %}
-        build_flags_schema({{ resolved.constants.map(&.stringify.underscore).reject { |name| name == "none" || name == "all" } }}, {{ is_nilable }})
-      {% elsif resolved < Hash %}
-        build_hash_schema({{ type }}, {{ is_nilable }})
-      {% elsif resolved < Array || resolved < Set %}
-        build_array_schema({{ type }}, {{ is_nilable }})
-      {% elsif resolved <= Llamero::BaseGrammar %}
-        build_object_ref_schema({{ type }}, {{ is_nilable }})
-      {% else %}
-        # Fallback for unknown types - treat as string
-        build_string_schema({{ is_nilable }})
+    # Builds the schema for any type. A union of several types becomes `anyOf`.
+    # A collection's element type comes from `typeof`, because a class that other
+    # classes inherit from reports no type arguments inside a union.
+    private def build_type_schema(type : U.class) : JSON::Any forall U
+      {% begin %}
+        {% member_types = U.union_types.reject { |member| member == Nil } %}
+        {% is_nilable = U.nilable? %}
+        {% member = member_types.first %}
+        {% if member_types.empty? %}
+          JSON::Any.new({"type" => JSON::Any.new("null")})
+        {% elsif member_types.size > 1 %}
+          list_of_choices = [
+            {% for choice in member_types %}
+              build_type_schema({{ choice }}),
+            {% end %}
+          ]
+          build_choice_schema(list_of_choices, {{ is_nilable }})
+        {% elsif member <= String %}
+          build_string_schema({{ is_nilable }})
+        {% elsif member <= Int8 || member <= Int16 || member <= Int32 || member <= Int64 || member <= UInt8 || member <= UInt16 || member <= UInt32 || member <= UInt64 %}
+          build_integer_schema({{ is_nilable }})
+        {% elsif member <= Float32 || member <= Float64 %}
+          build_number_schema({{ is_nilable }})
+        {% elsif member <= Bool %}
+          build_boolean_schema({{ is_nilable }})
+        {% elsif member <= Time %}
+          build_datetime_schema({{ is_nilable }})
+        {% elsif member < Enum && !member.annotation(Flags) %}
+          build_enum_schema({{ member.constants.map(&.stringify.underscore) }}, {{ is_nilable }})
+        {% elsif member < Enum %}
+          build_flags_schema({{ member.constants.map(&.stringify.underscore).reject { |name| name == "none" || name == "all" } }}, {{ is_nilable }})
+        {% elsif member < Hash %}
+          build_hash_schema(typeof(Pointer(U).null.value.not_nil!.first_value), {{ is_nilable }})
+        {% elsif member < Array || member < Set %}
+          build_array_schema(typeof(Pointer(U).null.value.not_nil!.first), {{ is_nilable }})
+        {% elsif member <= Llamero::BaseGrammar %}
+          build_object_ref_schema({{ member }}, {{ is_nilable }})
+        {% else %}
+          # Fallback for unknown types - treat as string
+          build_string_schema({{ is_nilable }})
+        {% end %}
       {% end %}
+    end
+
+    # One of several schemas, or null.
+    private def build_choice_schema(list_of_choices : Array(JSON::Any), is_nilable : Bool) : JSON::Any
+      list_of_choices << JSON::Any.new({"type" => JSON::Any.new("null")}) if is_nilable
+      list_of_choices = list_of_choices.uniq
+      return list_of_choices.first if list_of_choices.size == 1
+      JSON::Any.new({"anyOf" => JSON::Any.new(list_of_choices)})
     end
 
     private def build_string_schema(is_nilable : Bool) : JSON::Any
@@ -167,89 +189,36 @@ module Llamero
     # A flags enum is written as a list of member names.
     private def build_flags_schema(list_of_names : Array(String), is_nilable : Bool) : JSON::Any
       list_schema = JSON::Any.new({"type" => JSON::Any.new("array"), "items" => build_enum_schema(list_of_names, false)})
-      return list_schema unless is_nilable
-      JSON::Any.new({"anyOf" => JSON::Any.new([list_schema, JSON::Any.new({"type" => JSON::Any.new("null")})])})
+      build_choice_schema([list_schema], is_nilable)
     end
 
-    # A Crystal Hash is an object with free-form keys and one kind of value.
+    # A Crystal Hash is an object with free-form keys and one type of value.
     # OpenAI's strict mode has no such object and refuses the request.
-    private macro build_hash_schema(hash_type, is_nilable)
-      {% value_type = hash_type.resolve.type_vars.last %}
-      hash_schema = JSON::Any.new({
-        "type"                 => JSON::Any.new("object"),
-        {% if value_type == JSON::Any %}
-          "additionalProperties" => JSON::Any.new({} of String => JSON::Any),
-        {% else %}
-          "additionalProperties" => build_type_schema({{ value_type.union_types.reject { |type| type == Nil }.first }}, {{ value_type.nilable? }}),
-        {% end %}
-      })
-      {% if is_nilable %}
-        JSON::Any.new({
-          "anyOf" => JSON::Any.new([hash_schema, JSON::Any.new({"type" => JSON::Any.new("null")})]),
-        })
-      {% else %}
-        hash_schema
-      {% end %}
+    private def build_hash_schema(value_type : V.class, is_nilable : Bool) : JSON::Any forall V
+      value_schema = {% if V == JSON::Any %} JSON::Any.new({} of String => JSON::Any) {% else %} build_type_schema(value_type) {% end %}
+      hash_schema = JSON::Any.new({"type" => JSON::Any.new("object"), "additionalProperties" => value_schema})
+      build_choice_schema([hash_schema], is_nilable)
     end
 
-    private macro build_array_schema(array_type, is_nilable)
-      {% item_types = array_type.type_vars %}
-      {% if item_types.size > 0 %}
-        {% item_type = item_types.first %}
-        items_schema = build_type_schema({{ item_type }}, false)
-        schema = {
-          "type" => JSON::Any.new("array"),
-          "items" => items_schema
-        }
-        {% if is_nilable %}
-          # For nilable arrays, wrap in anyOf
-          JSON::Any.new({
-            "anyOf" => JSON::Any.new([
-              JSON::Any.new(schema),
-              JSON::Any.new({"type" => JSON::Any.new("null")})
-            ])
-          })
-        {% else %}
-          JSON::Any.new(schema)
-        {% end %}
-      {% else %}
-        # Array without type parameter - use any items
-        JSON::Any.new({"type" => JSON::Any.new("array")})
-      {% end %}
+    private def build_array_schema(item_type : V.class, is_nilable : Bool) : JSON::Any forall V
+      array_schema = JSON::Any.new({"type" => JSON::Any.new("array"), "items" => build_type_schema(item_type)})
+      build_choice_schema([array_schema], is_nilable)
     end
 
-    private macro build_object_ref_schema(object_type, is_nilable)
-      # Add the object definition if not already present
-      def_name = {{ object_type.stringify.split("::").last }}
+    private def build_object_ref_schema(object_type : V.class, is_nilable : Bool) : JSON::Any forall V
+      definition_name = V.name.split("::").last
 
-      unless @definitions.has_key?(def_name)
-        # Build nested object schema
-        nested_builder = JsonSchemaBuilder({{ object_type }}).new({{ object_type }})
-        nested_schema = nested_builder.build
-
-        # Remove $schema from nested definitions
-        nested_schema.delete("$schema")
-
-        @definitions[def_name] = JSON::Any.new(nested_schema)
-
-        # Merge any nested definitions
-        nested_builder.definitions.each do |k, v|
-          @definitions[k] = v unless @definitions.has_key?(k)
-        end
+      unless @definitions.has_key?(definition_name)
+        nested_builder = JsonSchemaBuilder(V).new(object_type)
+        # Shared, and listed before its fields are read, so a type that holds
+        # itself refers back here.
+        nested_builder.definitions = @definitions
+        @definitions[definition_name] = JSON::Any.new(nested_builder.schema)
+        nested_builder.add_object_schema
       end
 
-      ref_schema = {"$ref" => JSON::Any.new("#/$defs/#{def_name}")}
-
-      {% if is_nilable %}
-        JSON::Any.new({
-          "anyOf" => JSON::Any.new([
-            JSON::Any.new(ref_schema),
-            JSON::Any.new({"type" => JSON::Any.new("null")})
-          ])
-        })
-      {% else %}
-        JSON::Any.new(ref_schema)
-      {% end %}
+      ref_schema = JSON::Any.new({"$ref" => JSON::Any.new("#/$defs/#{definition_name}")})
+      build_choice_schema([ref_schema], is_nilable)
     end
   end
 end

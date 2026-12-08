@@ -23,6 +23,40 @@ class TestCollectionGrammar < Llamero::BaseGrammar
   property cache : Hash(String, String) = {} of String => String
 end
 
+class TestHeaders < Hash(String, String)
+end
+
+class TestUnionGrammar < Llamero::BaseGrammar
+  property answer : Int32 | String = ""
+  property maybe_answer : Int32 | String | Nil = nil
+  property sizes : Int32 | Int64 = 0
+  property optional_names : Set(String?) = Set(String?).new
+  property mixed_set : Set(Int32 | String) = Set(Int32 | String).new
+  property lists : Hash(String, Array(Int32 | String)) = {} of String => Array(Int32 | String)
+  property nothing : Hash(String, Nil) = {} of String => Nil
+  property headers : TestHeaders = TestHeaders.new
+end
+
+class TestVehicleGrammar < Llamero::BaseGrammar
+  property wheels : Int32 = 4
+end
+
+class TestTruckGrammar < TestVehicleGrammar
+  property bed_length : Float64 = 0.0
+end
+
+class TestGarageGrammar < Llamero::BaseGrammar
+  property main : TestVehicleGrammar? = nil
+  property others : Array(TestVehicleGrammar) = [] of TestVehicleGrammar
+  property truck : TestTruckGrammar = TestTruckGrammar.from_json("{}")
+  property headers : Hash(String, String)? = nil
+end
+
+class TestTreeGrammar < Llamero::BaseGrammar
+  property children : Array(TestTreeGrammar) = [] of TestTreeGrammar
+  property by_name : Hash(String, TestTreeGrammar) = {} of String => TestTreeGrammar
+end
+
 class TestTicketGrammar < Llamero::BaseGrammar
   property status : TestTicketStatus = TestTicketStatus::Open
   property previous_status : TestTicketStatus? = nil
@@ -128,11 +162,46 @@ describe Llamero::JsonSchemaBuilder do
       properties = TestCollectionGrammar.to_json_schema["properties"]
 
       properties["maybe_texts"]["additionalProperties"].to_json.should eq(%({"type":["string","null"]}))
-      properties["mixed"]["type"].should eq("object")
+      properties["mixed"]["additionalProperties"].to_json.should eq(%({"anyOf":[{"type":"integer"},{"type":"string"}]}))
       properties["anything"]["additionalProperties"].to_json.should eq("{}")
       properties["unique_names"].to_json.should eq(%({"type":"array","items":{"type":"string"}}))
       properties["labels"].to_json.should eq(%({"type":"array","items":{"type":"string","enum":["bug","billing"]}}))
       TestTicketLabels.from_json(%(["bug","billing"])).should eq(TestTicketLabels::All)
+    end
+
+    it "describes every member of a union, wherever it appears" do
+      schema = TestUnionGrammar.to_json_schema
+      properties = schema["properties"]
+      either = %({"anyOf":[{"type":"integer"},{"type":"string"}]})
+
+      properties["answer"].to_json.should eq(either)
+      properties["maybe_answer"].to_json.should eq(%({"anyOf":[{"type":"integer"},{"type":"string"},{"type":"null"}]}))
+      schema["required"].as_a.should_not contain("maybe_answer")
+      properties["sizes"].to_json.should eq(%({"type":"integer"}))
+      properties["optional_names"]["items"].to_json.should eq(%({"type":["string","null"]}))
+      properties["mixed_set"]["items"].to_json.should eq(either)
+      properties["lists"]["additionalProperties"]["items"].to_json.should eq(either)
+      properties["nothing"]["additionalProperties"].to_json.should eq(%({"type":"null"}))
+      properties["headers"].to_json.should eq(%({"type":"object","additionalProperties":{"type":"string"}}))
+    end
+
+    it "describes types that other classes inherit from" do
+      schema = TestGarageGrammar.to_json_schema
+      vehicle = %({"$ref":"#/$defs/TestVehicleGrammar"})
+
+      schema["properties"]["main"]["anyOf"][0].to_json.should eq(vehicle)
+      schema["properties"]["others"]["items"].to_json.should eq(vehicle)
+      schema["$defs"].as_h.keys.sort.should eq(["TestTruckGrammar", "TestVehicleGrammar"])
+      schema["$defs"]["TestVehicleGrammar"]["properties"].as_h.keys.should eq(["wheels"])
+      schema["$defs"]["TestTruckGrammar"]["properties"].as_h.keys.should eq(["wheels", "bed_length"])
+    end
+
+    it "describes a type that holds itself" do
+      schema = JSON.parse(TestTreeGrammar.to_json_schema_string)
+      node = %({"$ref":"#/$defs/TestTreeGrammar"})
+
+      schema["properties"]["children"]["items"].to_json.should eq(node)
+      schema["$defs"]["TestTreeGrammar"]["properties"]["by_name"]["additionalProperties"].to_json.should eq(node)
     end
 
     it "uses each field's JSON name and leaves out ignored fields" do

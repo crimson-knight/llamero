@@ -466,7 +466,8 @@ module Llamero::Native
           "Failed to parse model output into #{T.name}#{" (it ran out of max_tokens)" if finish_reason == "length"}: #{ex.message}",
           raw_text: content,
           schema_name: T.name,
-          adapter_stack: @active_adapter_stack
+          adapter_stack: @active_adapter_stack,
+          cause: ex
         )
       end
 

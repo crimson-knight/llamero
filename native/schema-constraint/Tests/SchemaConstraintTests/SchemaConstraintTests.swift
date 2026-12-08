@@ -57,8 +57,13 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
     @Test func numbersAreValidAndBounded() throws {
         try expectAccepted(#"{"type":"integer"}"#, "0", "-12", "1234567890123456789", "18446744073709551615")
         try expectRefused(#"{"type":"integer"}"#, "01", "-", "1.0", "1e5", "+1", String(repeating: "9", count: 41))
-        try expectAccepted(#"{"type":"number"}"#, "0.25", "-1E+10", "3")
-        try expectRefused(#"{"type":"number"}"#, "1.", ".5", "1e", "1e100", "00")
+        try expectAccepted(#"{"type":"number"}"#, "0.25", "-1E+10", "3", "1e100", "2.5e-120", "1.7976931348623157e+308")
+        try expectRefused(#"{"type":"number"}"#, "1.", ".5", "1e", "00")
+        // A number past the limit is reported, not cut short.
+        let grammar = try SchemaGrammar(schema: #"{"type":"number"}"#)
+        #expect(!grammar.advance(grammar.start, bytes: String(repeating: "9", count: 40).utf8).hasGivenUp)
+        #expect(grammar.advance(grammar.start, bytes: String(repeating: "9", count: 41).utf8).hasGivenUp)
+        #expect(!grammar.advance(grammar.start, bytes: "x".utf8).hasGivenUp)
     }
 
     @Test func enumsDatesMapsAndWhitespace() throws {
@@ -79,6 +84,36 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
         try expectRefused(list, "[" + String(repeating: " ", count: 21), "[1,]", "[,")
     }
 
+    @Test func longListsOfChoicesKeepEveryChoice() throws {
+        let names = (0..<300).map { "choice\($0)" }
+        let quoted = names.map { "\"\($0)\"" }
+        let list = #"{"type":"string","enum":[\#(quoted.joined(separator: ","))]}"#
+        for name in quoted { #expect(try accepts(list, name)) }
+        try expectRefused(list, #""choice300""#, #""choice""#)
+        let grammar = try SchemaGrammar(schema: list)
+        #expect(grammar.advance(grammar.start, bytes: "\"choice".utf8).threads.count == 1)
+
+        let fields = quoted.map { "\($0):{\"type\":\"integer\"}" }.joined(separator: ",")
+        let object = #"{"type":"object","properties":{\#(fields),"id":{"type":"integer"},"late":{"type":"integer"}},"required":["id"],"additionalProperties":false}"#
+        try expectAccepted(object, #"{"id":1}"#, #"{"choice299":1,"id":1}"#, #"{"choice1":1,"choice12":1,"id":1,"late":2}"#)
+        try expectRefused(object, #"{"late":1"#, #"{"choice12":1,"choice1":"#, #"{"choice1":1}"#)
+
+        try expectAccepted(#"{"enum":[1,12,125,"1"]}"#, "1", "12", "125", #""1""#)
+        try expectAccepted(#"{"type":"array","items":{"enum":[12,1]}}"#, "[1,12,1]")
+        try expectRefused(#"{"enum":[1,125]}"#, "12", "1255")
+    }
+
+    @Test func tooManyOverlappingChoicesGiveUp() throws {
+        func state(choices: Int) throws -> SchemaGrammar.State {
+            let options = (0..<choices).map { "{\"const\":\"a\($0)\"}" }.joined(separator: ",")
+            let grammar = try SchemaGrammar(schema: #"{"anyOf":[\#(options)]}"#)
+            return grammar.advance(grammar.start, bytes: "\"a".utf8)
+        }
+        #expect(try !state(choices: 128).hasGivenUp)
+        #expect(try state(choices: 129).hasGivenUp)
+        #expect(try !state(choices: 129).isDead)
+    }
+
     @Test func selfContainingTypesWork() throws {
         let tree = ##"{"$ref":"#/$defs/Node","$defs":{"Node":{"type":"object","properties":{"children":{"type":"array","items":{"$ref":"#/$defs/Node"}}},"required":["children"],"additionalProperties":false}}}"##
         try expectAccepted(tree, #"{"children":[{"children":[]},{"children":[{"children":[]}]}]}"#)
@@ -92,6 +127,8 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
             #"{"type":"object","properties":{},"required":["ghost"]}"#, ##"{"$ref":"#/$defs/None"}"##,
             ##"{"anyOf":[{"$ref":"#"}]}"##, #"{"type":"wish"}"#, "[]", "{", "", "{\"a\\",
             #"{"type":"string","enum":["a",1]}"#, #"{"type":"string","format":5}"#, #"{"type":"integer","const":1.5}"#,
+            #"{"type":"string","enum":"a"}"#, #"{"anyOf":{}}"#, #"{"$ref":1}"#, #"{"type":"object","properties":[]}"#,
+            #"{"type":"object","required":"a"}"#, #"{"type":"object","additionalProperties":1}"#,
         ] {
             #expect(throws: SchemaError.self, "compiled \(schema)") { try SchemaGrammar(schema: schema) }
         }
@@ -150,10 +187,11 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
         let vocabulary = Self.vocabulary()
         let grammar = try SchemaGrammar(schema: person)
         var random = Seeded(state: 20_261_208)
+        var finished = 0
         for _ in 0..<300 {
             var state = grammar.start
             var bytes: [UInt8] = []
-            while !grammar.isComplete(state), bytes.count < 20_000 {
+            while !grammar.isComplete(state), !state.hasGivenUp, bytes.count < 20_000 {
                 let allowed = vocabulary.allowedTokens(grammar, state)
                 try #require(!allowed.isEmpty, "stuck after \(String(decoding: bytes, as: UTF8.self))")
                 // Lean toward tokens that end strings, so the run finishes.
@@ -164,6 +202,8 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
                 bytes += tokenBytes
                 state = grammar.advance(state, bytes: tokenBytes)
             }
+            if state.hasGivenUp { continue }  // a number past 40 digits
+            finished += 1
             try #require(grammar.isComplete(state))
             _ = try JSONDecoder().decode(Person.self, from: Data(bytes))
             // Read apart: JSONDecoder refuses 0.00E15 and integers past Int.
@@ -172,6 +212,7 @@ private func expectAccepted(_ schema: String, _ texts: String...) throws {
                 guard case .number? = object[name] else { Issue.record("\(name) is not a number"); return }
             }
         }
+        #expect(finished > 250)
     }
 
     @Test func readsBothVocabularyStyles() throws {
