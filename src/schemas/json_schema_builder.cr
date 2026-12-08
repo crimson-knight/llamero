@@ -8,7 +8,7 @@ module Llamero
   # a corresponding JSON Schema that can be sent to API providers.
   #
   # Usage:
-  # ```crystal
+  # ```
   # class PersonInfo < Llamero::BaseGrammar
   #   property name : String = ""
   #   property age : Int32 = 0
@@ -94,6 +94,10 @@ module Llamero
         build_boolean_schema({{ is_nilable }})
       {% elsif resolved <= Time %}
         build_datetime_schema({{ is_nilable }})
+      {% elsif resolved < Enum && !resolved.annotation(Flags) %}
+        build_enum_schema({{ resolved.constants.map(&.stringify.underscore) }}, {{ is_nilable }})
+      {% elsif resolved < Hash %}
+        build_hash_schema({{ type }}, {{ is_nilable }})
       {% elsif resolved < Array %}
         build_array_schema({{ type }}, {{ is_nilable }})
       {% elsif resolved <= Llamero::BaseGrammar %}
@@ -142,6 +146,33 @@ module Llamero
         schema["type"] = JSON::Any.new(["string", "null"].map { |t| JSON::Any.new(t) })
       end
       JSON::Any.new(schema)
+    end
+
+    # A Crystal enum is one of its member names, spelled the way `Enum#to_json`
+    # writes them.
+    private def build_enum_schema(list_of_names : Array(String), is_nilable : Bool) : JSON::Any
+      list_of_values = list_of_names.map { |name| JSON::Any.new(name) }
+      type = JSON::Any.new("string")
+      if is_nilable
+        list_of_values << JSON::Any.new(nil)
+        type = JSON::Any.new([JSON::Any.new("string"), JSON::Any.new("null")])
+      end
+      JSON::Any.new({"type" => type, "enum" => JSON::Any.new(list_of_values)})
+    end
+
+    # A Crystal Hash is an object with free-form keys and one kind of value.
+    private macro build_hash_schema(hash_type, is_nilable)
+      hash_schema = JSON::Any.new({
+        "type"                 => JSON::Any.new("object"),
+        "additionalProperties" => build_type_schema({{ hash_type.resolve.type_vars.last }}, false),
+      })
+      {% if is_nilable %}
+        JSON::Any.new({
+          "anyOf" => JSON::Any.new([hash_schema, JSON::Any.new({"type" => JSON::Any.new("null")})]),
+        })
+      {% else %}
+        hash_schema
+      {% end %}
     end
 
     private macro build_array_schema(array_type, is_nilable)

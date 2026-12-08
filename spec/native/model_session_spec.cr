@@ -224,6 +224,22 @@ describe Llamero::Native::ModelSession do
       response.metrics.output_tokens.should be > 0
     end
 
+    it "sends the schema as text to force, unless told only to ask for JSON" do
+      bridge = Llamero::Native::MockBridge.new
+      2.times { bridge.scripted_responses << %({"name": "Ada", "age": 36}) }
+      session = build_runtime(bridge).start_session
+      session.load_model
+
+      forced = session.chat_structured([Llamero::Message.user("Who?")], TestPersonGrammar)
+      session.chat_structured([Llamero::Message.user("Who?")], TestPersonGrammar, force_schema: false)
+
+      requests = bridge.list_of_generation_requests
+      requests[0]["forced_schema"].as_s.should eq(TestPersonGrammar.to_json_schema_string)
+      requests[1]["forced_schema"]?.should be_nil
+      # The mock plays back scripts, so it never claims to have forced anything.
+      forced.schema_forced?.should be_false
+    end
+
     it "extracts JSON wrapped in code fences or prose" do
       bridge = Llamero::Native::MockBridge.new
       bridge.scripted_responses << "Sure! Here you go:\n```json\n{\"name\": \"Grace\", \"age\": 45}\n```"

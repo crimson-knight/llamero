@@ -9,18 +9,18 @@ module Llamero::Native
   # inspect per-session state (load counts, active adapters) to verify the
   # "no base model reload on adapter change" invariant.
   #
-  # ```crystal
+  # ```
   # bridge = Llamero::Native::MockBridge.new
   # bridge.scripted_responses << %({"name":"Ada","age":36})
   # runtime = Llamero::Native::MLXRuntime.new(model_id: "test-model", bridge: bridge)
   # ```
   class MockBridge < Bridge
     # Deterministic metrics every mock load/generation reports.
-    LOAD_TIME_MS    = 120.0
-    MEMORY_BYTES    = 512_i64 * 1024 * 1024
-    TOKENS_PER_SEC  =  42.0
-    TTFT_MS         =   5.0
-    TOTAL_TIME_MS   = 100.0
+    LOAD_TIME_MS   = 120.0
+    MEMORY_BYTES   = 512_i64 * 1024 * 1024
+    TOKENS_PER_SEC =  42.0
+    TTFT_MS        =   5.0
+    TOTAL_TIME_MS  = 100.0
 
     private class SessionState
       property runtime_handle : Int64
@@ -37,6 +37,9 @@ module Llamero::Native
     # Queue of canned response texts; each generation shifts one off. When
     # empty, a deterministic default response is generated instead.
     getter scripted_responses = [] of String
+
+    # Every generation request received, so specs can check what was sent.
+    getter list_of_generation_requests = [] of JSON::Any
 
     # Failure knobs: set to true to make the next matching call emit an
     # error event (the knob resets automatically).
@@ -125,8 +128,8 @@ module Llamero::Native
       state.adapter_stack_id = stack["stack_id"]?.try(&.as_s) || "base"
 
       emit(on_event, state, session, {
-        "event" => "adapter_activated",
-        "adapter_names" => names,
+        "event"               => "adapter_activated",
+        "adapter_names"       => names,
         "base_model_reloaded" => false,
       })
     end
@@ -144,6 +147,7 @@ module Llamero::Native
       end
 
       request = JSON.parse(request_json)
+      @list_of_generation_requests << request
       structured = request["structured"]?.try(&.as_bool) || false
       delta_event = structured ? "structured_json_delta" : "token_delta"
 
@@ -157,6 +161,7 @@ module Llamero::Native
 
       emit(on_event, state, session, {
         "event" => "generation_completed", "finish_reason" => "stop",
+        "schema_forced" => false,
         "input_tokens" => input_tokens, "output_tokens" => chunks.size,
         "tokens_per_second" => TOKENS_PER_SEC, "time_to_first_token_ms" => TTFT_MS,
         "total_time_ms" => TOTAL_TIME_MS,

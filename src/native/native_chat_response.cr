@@ -13,6 +13,8 @@ module Llamero::Native
     getter metrics : GenerationMetrics
     getter adapter_stack : AdapterStack
     getter parsed : T?
+    # True when the model could only pick tokens that fit the JSON Schema.
+    getter? schema_forced : Bool
 
     def initialize(
       @content : String,
@@ -21,7 +23,8 @@ module Llamero::Native
       @metrics : GenerationMetrics = GenerationMetrics.new,
       @adapter_stack : AdapterStack = AdapterStack.none,
       @finish_reason : String = "stop",
-      @parsed : T? = nil
+      @parsed : T? = nil,
+      @schema_forced : Bool = false,
     )
     end
   end

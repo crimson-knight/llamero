@@ -34,12 +34,12 @@ module Llamero::Native
   # GPU anyway, so concurrency buys overlap of app work, not parallel
   # token generation.
   #
-  # ```crystal
+  # ```
   # pool = Llamero::Native::ModelPool.new
-# pool.add("specialist",
-#   model_id: "mlx-community/gemma-3-1b-it-4bit",
-#   adapters: [{"llamero-docs", Llamero::Storage.adapters_dir.join("llamero-docs").to_s}],
-#   default_stack: Llamero::Native::AdapterStack.additive([
+  # pool.add("specialist",
+  #   model_id: "mlx-community/gemma-3-1b-it-4bit",
+  #   adapters: [{"llamero-docs", Llamero::Storage.adapters_dir.join("llamero-docs").to_s}],
+  #   default_stack: Llamero::Native::AdapterStack.additive([
   #     Llamero::Native::AdapterSlot.new("llamero-docs"),
   #   ])
   # )
@@ -105,7 +105,7 @@ module Llamero::Native
       model_path : String? = nil,
       adapters : Array({String, String}) = [] of {String, String},
       default_stack : AdapterStack? = nil,
-      cache_limit_bytes : Int | Nil = nil
+      cache_limit_bytes : Int | Nil = nil,
     ) : Nil
       ensure_open
       raise ArgumentError.new("Pool member name cannot be blank") if name.blank?
@@ -165,7 +165,7 @@ module Llamero::Native
       name : String,
       messages : Array(Message),
       temperature : Float32? = nil,
-      max_tokens : Int32? = nil
+      max_tokens : Int32? = nil,
     ) : NativeChatResponse(Nil)
       self[name].chat(messages, temperature, max_tokens)
     end
@@ -176,9 +176,10 @@ module Llamero::Native
       messages : Array(Message),
       response_schema : T.class,
       temperature : Float32? = nil,
-      max_tokens : Int32? = nil
+      max_tokens : Int32? = nil,
+      force_schema : Bool = true,
     ) : NativeChatResponse(T) forall T
-      self[name].chat_structured(messages, response_schema, temperature, max_tokens)
+      self[name].chat_structured(messages, response_schema, temperature, max_tokens, force_schema)
     end
 
     # Total resident memory across loaded members, from their load metrics.

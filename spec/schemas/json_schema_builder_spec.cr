@@ -1,5 +1,17 @@
 require "../spec_helper"
 
+enum TestTicketStatus
+  Open
+  InProgress
+end
+
+class TestTicketGrammar < Llamero::BaseGrammar
+  property status : TestTicketStatus = TestTicketStatus::Open
+  property previous_status : TestTicketStatus? = nil
+  property counts_by_label : Hash(String, Int32) = {} of String => Int32
+  property notes : Hash(String, String)? = nil
+end
+
 describe Llamero::JsonSchemaBuilder do
   describe "#build" do
     it "generates schema for simple grammar with primitives" do
@@ -77,6 +89,21 @@ describe Llamero::JsonSchemaBuilder do
       # Should have $defs for nested types
       defs = schema["$defs"]?.try(&.as_h)
       defs.should_not be_nil
+    end
+
+    it "lists enum members the way Crystal writes them to JSON" do
+      properties = TestTicketGrammar.to_json_schema["properties"]
+
+      properties["status"].to_json.should eq(%({"type":"string","enum":["open","in_progress"]}))
+      properties["previous_status"].to_json.should eq(%({"type":["string","null"],"enum":["open","in_progress",null]}))
+      TestTicketStatus::InProgress.to_json.should eq(%("in_progress"))
+    end
+
+    it "describes a Hash as an object with free-form keys" do
+      properties = TestTicketGrammar.to_json_schema["properties"]
+
+      properties["counts_by_label"].to_json.should eq(%({"type":"object","additionalProperties":{"type":"integer"}}))
+      properties["notes"].to_json.should eq(%({"anyOf":[{"type":"object","additionalProperties":{"type":"string"}},{"type":"null"}]}))
     end
 
     it "includes schema version" do
