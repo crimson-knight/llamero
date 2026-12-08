@@ -6,7 +6,8 @@ schema in the prompt and parses the reply. A run passes when every field is righ
 
 ## What it shows
 
-- Forced output was readable in all but 3 of 568 tries; those 3 ran out of tokens.
+- Forced output was readable in 565 of 568 tries. All 3 misses were on the code
+  task; the benchmark does not record why a reply was unreadable.
 - Small models gain the most: Gemma 3 1B went from 0 to 24 and 23 of 25 on
   contact and ticket extraction.
 - The 1.5B and 30B coders already write good JSON. Forcing costs them 4 to 14% of
@@ -24,6 +25,9 @@ schema in the prompt and parses the reply. A run passes when every field is righ
   13 of 25 forced runs, in JSON that parsed.
 
 ## Raw output
+
+The Gemma rows were measured again after its space tokens were fixed. The other
+rows were measured before the pull request's review fixes.
 
 ```
 mlx-community--Qwen3-0.6B-4bit, 25 runs per row, up to 3 tries each, temperature 0.7
