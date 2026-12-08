@@ -18,6 +18,7 @@ scan:
   - CONTRIBUTING.md
   - CLAUDE.md
   - AGENTS.md
+  - .claude/skills/**/*.md
   - development_docs/**/*.md
   - src/llamero.cr
 
@@ -25,5 +26,8 @@ scan:
 history_words: [since, before, until, added in, changed in, fixed in, new in]
 
 # Sentences, as {path, text}, whose numbers stay as written: another
-# project's version, a past release.
-allowed_text: []
+# project's version, a past release. These three are Amber's version.
+allowed_text:
+  - {path: development_docs/crystal_training_subcommand.md, text: "--library amber --library-version 2.0.0-dev"}
+  - {path: development_docs/training_filter_format.md, text: '"library_version": "2.0.0-dev"'}
+  - {path: development_docs/training_filter_format.md, text: 'library:     "amber", library_version: "2.0.0-dev"'}
