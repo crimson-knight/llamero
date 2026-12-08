@@ -1,7 +1,10 @@
 name: Release validation
 
-# The release process. Every version tag must prove, on fresh hosted Apple
-# hardware, that:
+# The release process. Before tagging, set `version:` in shard.yml, run
+# `ruby scripts/version_references.rb write`, and merge to main. Then tag that
+# commit `v<version>`. The first job stops a tag that differs from shard.yml.
+#
+# Every version tag must then prove, on fresh hosted Apple hardware, that:
 #   1. the runner environment is sane (mlx-probe - Metal present, fails in
 #      under a minute if the image regressed),
 #   2. the README install path works for every supported model format
@@ -24,7 +27,24 @@ permissions:
   issues: write
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: The tag equals the version in shard.yml (tag pushes only)
+        if: github.event_name == 'push'
+        run: |
+          version=v$(sed -n 's/^version: //p' shard.yml)
+          echo "Tag: $GITHUB_REF_NAME. shard.yml: $version."
+          test "$GITHUB_REF_NAME" = "$version"
+      - name: Every version reference agrees with shard.yml
+        run: ruby scripts/version_references.rb check
+
   probe:
+    needs: version
     uses: ./.github/workflows/mlx-probe.yml
 
   fresh-install:
