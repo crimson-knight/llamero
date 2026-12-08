@@ -1,5 +1,5 @@
 // Forced structured output: before each token is picked, every token that would
-// break the JSON Schema is ruled out. See Sources/SchemaConstraint.
+// break the JSON Schema is ruled out. See native/schema-constraint.
 
 import Foundation
 import MLX

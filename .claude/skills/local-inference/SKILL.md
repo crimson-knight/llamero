@@ -120,10 +120,19 @@ puts "#{info.city}, #{info.country}: #{info.population}"
 Rules for schema classes:
 - Inherit from `Llamero::BaseGrammar`.
 - **Every property needs a default value** (`= ""`, `= 0`, `= [] of String`).
-- llamero generates the JSON Schema, instructs the model, strips code fences
-  and prose, and parses the result. You do not write any JSON handling.
-- A bad model response raises `Llamero::Native::StructuredParseError` with the
-  raw text in `error.raw_text`. Retry by calling `chat_structured` again — the
+- llamero generates the JSON Schema and **forces** the model to follow it: every
+  token that would break the JSON is ruled out before one is picked. You do not
+  write any JSON handling.
+- Fields are written in the order the class declares them. Put an
+  `explanation` before the answer it explains.
+- Nilable properties may be left out or null. Enums, `Hash(String, V)`, `Time`,
+  arrays and nested `BaseGrammar` classes are enforced too.
+- Forcing guarantees the shape, not the values. `response.schema_forced?` is
+  true when the bridge enforced it; rebuild an older bridge with `build.sh`.
+  `force_schema: false` only asks for JSON.
+- An answer that runs out of `max_tokens`, or holds a number too large for its
+  Crystal type, raises `Llamero::Native::StructuredParseError` with the raw text
+  in `error.raw_text`. Retry by calling `chat_structured` again — the
   model stays loaded, retries are cheap.
 
 ## Recipe: activate / deactivate a LoRA adapter
@@ -233,7 +242,7 @@ supported architecture works. Use 4-bit quantized variants on devices.
 | `runtime.real_bridge?` is `false` on a Mac | Bridge dylib not found | Run `build.sh` (see Requirements). Or set `LLAMERO_MLX_LIB=/path/to/libLlameroMLXBridge.dylib` |
 | `SessionStateError: Model is not loaded` | Chat called before `load_model` | Call `session.load_model` first |
 | `ModelLoadError` mentioning 401/403 or download failure | Gated model without token | `export HF_TOKEN=...`, or use an ungated model |
-| `StructuredParseError` | Model emitted non-conforming JSON | Retry; lower temperature; use a larger model for complex schemas |
+| `StructuredParseError` | Answer ran out of `max_tokens`, a number did not fit its Crystal type, or the installed bridge predates forced JSON | Raise `max_tokens`; use a wider number type; rebuild the bridge |
 | `AdapterNotFoundError` | Stack references an unregistered name | `runtime.adapters.register(name, path)` first |
 | Output is gibberish / repeated words | Model too small (SmolLM-135M) | Use the default Gemma model or larger |
 | First run very slow before any output | One-time model download | Normal; watch progress via `session.on_event` (`ModelLoadProgressEvent`) |

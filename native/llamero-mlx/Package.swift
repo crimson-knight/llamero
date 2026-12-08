@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "LlameroMLXBridge", type: .dynamic, targets: ["LlameroMLXBridge"])
     ],
     dependencies: [
+        .package(path: "../schema-constraint"),
         .package(url: "https://github.com/ml-explore/mlx-swift", .upToNextMinor(from: "0.31.4")),
         // Pinned to a commit (57 commits past the 3.31.3 tag): adds the Gemma 4 / Gemma 3n
         // quantized-attention + KV-sharing fixes needed for the larger + edge
@@ -24,14 +25,10 @@ let package = Package(
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.3.0"),
     ],
     targets: [
-        // Forced structured output: JSON Schema to allowed tokens. Pure Swift,
-        // so its tests need no model and no GPU.
-        .target(name: "SchemaConstraint", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .testTarget(name: "SchemaConstraintTests", dependencies: ["SchemaConstraint"]),
         .target(
             name: "LlameroMLXBridge",
             dependencies: [
-                "SchemaConstraint",
+                .product(name: "SchemaConstraint", package: "schema-constraint"),
                 .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "MLXLLM", package: "mlx-swift-lm"),
                 .product(name: "MLXLMCommon", package: "mlx-swift-lm"),

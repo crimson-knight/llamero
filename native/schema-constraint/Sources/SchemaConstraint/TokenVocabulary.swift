@@ -21,7 +21,10 @@ public final class TokenVocabulary: @unchecked Sendable {
             .sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
         var shared = [Int](repeating: 0, count: sorted.count)
         for index in sorted.indices.dropFirst() {
-            shared[index] = zip(sorted[index - 1].bytes, sorted[index].bytes).prefix { $0 == $1 }.count
+            let (before, bytes) = (sorted[index - 1].bytes, sorted[index].bytes)
+            var count = 0
+            while count < before.count, count < bytes.count, before[count] == bytes[count] { count += 1 }
+            shared[index] = count
         }
         sharedPrefix = shared
 
@@ -80,6 +83,17 @@ public final class TokenVocabulary: @unchecked Sendable {
     private static let stringGrammar = try? SchemaGrammar(schema: #"{"type":"string"}"#)
 
     private static func readInsideString(_ bytes: [UInt8]) -> StringReading {
+        // Most tokens hold no escape, so they need only the UTF-8 table. This
+        // runs once for each of 100,000 or more tokens.
+        if !bytes.contains(UInt8(ascii: "\\")) {
+            var utf8: UInt8 = 0
+            for (position, byte) in bytes.enumerated() {
+                if utf8 == 0, byte == UInt8(ascii: "\"") { return .closes(after: position + 1) }
+                guard let next = SchemaGrammar.nextUTF8(utf8, byte) else { return .invalid }
+                utf8 = next
+            }
+            return .staysOpen
+        }
         guard let grammar = stringGrammar else { return .invalid }
         var state = grammar.advance(grammar.start, UInt8(ascii: "\""))
         for (position, byte) in bytes.enumerated() {

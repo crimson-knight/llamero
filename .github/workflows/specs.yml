@@ -36,3 +36,5 @@ jobs:
         run: shards install
       - name: crystal spec
         run: crystal spec
+      - name: Forced JSON tests
+        run: swift test --package-path native/schema-constraint
