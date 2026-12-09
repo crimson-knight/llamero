@@ -59,3 +59,10 @@ Branch naming:
 3. Commit your changes (`git commit -am 'Add feature'`)
 4. Push to the branch (`git push origin feature/description`)
 5. Create a Pull Request
+
+## Code review
+
+Every pull request, including the maintainers' own, is reviewed by a fresh agent or person who did not write it.
+The criteria are Amber's, pinned to one commit: [code review](https://github.com/amberframework/amber/blob/725fee201f1b3d78b8336db44ea36b5a20e7c077/.claude/skills/code-review/SKILL.md), [re-review](https://github.com/amberframework/amber/blob/725fee201f1b3d78b8336db44ea36b5a20e7c077/.claude/skills/re-review/SKILL.md), [pre-review](https://github.com/amberframework/amber/blob/725fee201f1b3d78b8336db44ea36b5a20e7c077/.claude/skills/pre-review/SKILL.md) and the [rules](https://github.com/amberframework/amber/blob/725fee201f1b3d78b8336db44ea36b5a20e7c077/docs/contributing/review_rules.yml).
+The author runs the pre-review before asking for review. After new commits, the change gets a re-review.
+A review ends with `Verdict: MAJOR: <n>, MINOR: <n> (head <full SHA>)`. A pull request merges at MAJOR: 0, on the head the review names.
