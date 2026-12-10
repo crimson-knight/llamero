@@ -47,12 +47,14 @@ jobs:
           echo "simulate_failure=true - skipping install/download and failing on purpose."
           exit 1
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: ${{ !inputs.simulate_failure }}
+        with:
+          persist-credentials: false
 
       - name: Install Crystal
         if: ${{ !inputs.simulate_failure }}
-        uses: crystal-lang/install-crystal@v1
+        uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -122,10 +124,12 @@ jobs:
     # both inputs are unset (falsy) on the weekly schedule, so it runs there.
     if: ${{ !inputs.simulate_failure && !inputs.pinned_only }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install Crystal
-        uses: crystal-lang/install-crystal@v1
+        uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
