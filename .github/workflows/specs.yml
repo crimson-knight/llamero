@@ -31,13 +31,31 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/')
     runs-on: macos-latest
     timeout-minutes: 20
+    env:
+      # The release asset's sha256 matches GitHub's published asset digest.
+      CRYSTAL_TARBALL: crystal-1.22.3-1-darwin-universal.tar.gz
+      CRYSTAL_TARBALL_SHA256: a37341e3caca06790bd89447e0c264d9f0d9824e0eae050e35bdebb027796433
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Install Crystal
-        uses: crystal-lang/install-crystal@36a22e9145188eec527c96e5a789ce4b832af587 # v1.9.5
-        with:
-          crystal: 1.22.3
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Crystal 1.22.3 (tarball sha256 checked)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/$CRYSTAL_TARBALL" \
+            "https://github.com/crystal-lang/crystal/releases/download/1.22.3/$CRYSTAL_TARBALL"
+          echo "$CRYSTAL_TARBALL_SHA256  $RUNNER_TEMP/$CRYSTAL_TARBALL" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/crystal"
+          tar -xzf "$RUNNER_TEMP/$CRYSTAL_TARBALL" -C "$RUNNER_TEMP/crystal" --strip-components=1
+          # The runner puts later GITHUB_PATH lines first: embedded/bin (shards)
+          # goes in before bin, so `crystal` is bin's wrapper, which sets the
+          # standard library path, not the bare compiler in embedded/bin.
+          echo "$RUNNER_TEMP/crystal/embedded/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/crystal/bin" >> "$GITHUB_PATH"
+      - name: Crystal version
+        run: |
+          crystal --version && shards --version
+          test "$(command -v crystal)" = "$RUNNER_TEMP/crystal/bin/crystal"
+          crystal eval 'puts "the compiler finds its standard library"'
       - name: shards install
         run: shards install
       - name: crystal spec
