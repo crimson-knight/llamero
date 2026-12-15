@@ -11,7 +11,7 @@ name: Release validation
 #      (fresh-install-ci: MLX 4-bit, plain safetensors, GGUF-negative), and
 #   3. a truly cold machine can download and run the pinned model
 #      (fresh-install-canary, pinned leg only - the drift detector is the
-#      weekly schedule's job, not a release gate).
+#      canary's manual runs' job, not a release gate).
 # All green on a tag push -> the GitHub Release is created automatically with
 # generated notes plus a validation link.
 #

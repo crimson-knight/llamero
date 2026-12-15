@@ -15,16 +15,40 @@ name: Specs
 # to self-hosted Apple runners (e.g. Tart ephemeral VMs) at that point.
 #
 # The real-bridge macOS legs (build + on-device inference) live in
-# fresh-install-ci.yml and the weekly canary, and run as the release gate
+# fresh-install-ci.yml and the fresh-install canary, and run as the release gate
 # chain in release.yml.
 on:
   push:
-    branches: [main, v2-cli-backend]
+    branches: [main, v2-cli-backend, "release/**"]
+    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   spec:
+    # macOS runs only at release time (tags, release/** branches, manual runs)
+    # until our own macOS test VMs take over.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/')
     runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install Crystal
+        uses: crystal-lang/install-crystal@36a22e9145188eec527c96e5a789ce4b832af587 # v1.9.5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: shards install
+        run: shards install
+      - name: crystal spec
+        run: crystal spec
+      - name: Forced JSON tests
+        run: swift test --package-path native/schema-constraint
+
+  # The same mock-bridge specs on Linux, so pull requests and pushes keep a spec
+  # run while macOS waits for release time. The macOS job stays the real check
+  # for this Metal/MLX shard.
+  spec-linux:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
