@@ -62,7 +62,7 @@ jobs:
             "https://github.com/crystal-lang/crystal/releases/download/1.22.3/$CRYSTAL_TARBALL"
           echo "$CRYSTAL_TARBALL_SHA256  $RUNNER_TEMP/$CRYSTAL_TARBALL" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/crystal"
-          tar -xzf "$RUNNER_TEMP/$CRYSTAL_TARBALL" -C "$RUNNER_TEMP/crystal" --strip-components=1
+          tar -xzf "$RUNNER_TEMP/$CRYSTAL_TARBALL" -C "$RUNNER_TEMP/crystal" --strip-components=2
           echo "$RUNNER_TEMP/crystal/bin" >> "$GITHUB_PATH"
       - name: Crystal version
         run: crystal --version && shards --version
