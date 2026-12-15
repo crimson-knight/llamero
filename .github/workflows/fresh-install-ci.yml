@@ -22,10 +22,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Crystal
-        uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Crystal 1.22.3 (tarball sha256 checked)
+        run: .github/scripts/install_crystal_macos.sh
+
+      - name: Crystal version
+        run: |
+          crystal --version && shards --version
+          test "$(command -v crystal)" = "$RUNNER_TEMP/crystal/bin/crystal"
 
       - name: shards install
         run: shards install
