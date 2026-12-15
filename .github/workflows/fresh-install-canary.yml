@@ -1,6 +1,6 @@
 name: Fresh install canary
 
-# Truly cold weekly canary: NO caches anywhere, on purpose. A warm cache is what
+# Truly cold canary: NO caches anywhere, on purpose. A warm cache is what
 # let the 2026-07-06 gemma-4-e2b re-upload break the fresh-install path
 # silently, so this re-downloads and rebuilds everything from zero every run.
 #
@@ -10,9 +10,9 @@ name: Fresh install canary
 #   upstream-head - the UNPINNED upstream HEAD, EXPECTED TO FAIL today (the
 #                   2026-07-06 re-upload isn't loadable). If it starts PASSING,
 #                   the loader has caught up -> auto-open an "unpin" reminder.
+# macOS runs only at release time until our own macOS test VMs take over, so
+# the weekly schedule is off: run it by hand, or through release.yml's chain.
 on:
-  schedule:
-    - cron: "0 10 * * 1"   # Mondays 10:00 UTC
   workflow_dispatch:
     inputs:
       simulate_failure:
@@ -121,7 +121,7 @@ jobs:
     timeout-minutes: 150
     continue-on-error: true
     # Skipped for simulated failures and for release-gate calls (pinned_only) -
-    # both inputs are unset (falsy) on the weekly schedule, so it runs there.
+    # both inputs are unset (falsy) on a manual run, so it runs there.
     if: ${{ !inputs.simulate_failure && !inputs.pinned_only }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
