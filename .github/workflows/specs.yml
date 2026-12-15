@@ -46,10 +46,16 @@ jobs:
           echo "$CRYSTAL_TARBALL_SHA256  $RUNNER_TEMP/$CRYSTAL_TARBALL" | shasum -a 256 -c -
           mkdir -p "$RUNNER_TEMP/crystal"
           tar -xzf "$RUNNER_TEMP/$CRYSTAL_TARBALL" -C "$RUNNER_TEMP/crystal" --strip-components=1
-          echo "$RUNNER_TEMP/crystal/bin" >> "$GITHUB_PATH"
+          # The runner puts later GITHUB_PATH lines first: embedded/bin (shards)
+          # goes in before bin, so `crystal` is bin's wrapper, which sets the
+          # standard library path, not the bare compiler in embedded/bin.
           echo "$RUNNER_TEMP/crystal/embedded/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/crystal/bin" >> "$GITHUB_PATH"
       - name: Crystal version
-        run: crystal --version && shards --version
+        run: |
+          crystal --version && shards --version
+          test "$(command -v crystal)" = "$RUNNER_TEMP/crystal/bin/crystal"
+          crystal eval 'puts "the compiler finds its standard library"'
       - name: shards install
         run: shards install
       - name: crystal spec
