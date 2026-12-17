@@ -1,0 +1,41 @@
+name: Check job permissions
+on:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/fresh-install-canary.yml
+      - .github/workflows/triage-low-info.yml
+      - .github/workflows/check-writes.yml
+permissions: {}
+jobs:
+  verify:
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check exact workflow defaults and job grants
+        shell: ruby {0}
+        run: |
+          require 'yaml'
+          def verify(file, default, expected)
+            doc = YAML.safe_load(File.read(".github/workflows/#{file}.yml"))
+            abort "Unexpected #{file} default" unless doc.fetch('permissions') == default
+            jobs = doc.fetch('jobs')
+            actual = jobs.transform_values { |job| job['permissions'] }
+            abort "Unexpected #{file} grants" unless actual == expected
+            jobs
+          end
+          read = {'contents'=>'read'}
+          report = read.merge('issues'=>'write')
+          release = verify('release', read, {
+            'version'=>read, 'probe'=>nil, 'fresh-install'=>nil,
+            'cold-canary'=>report, 'publish-release'=>{'contents'=>'write'}
+          })
+          caller = release.fetch('cold-canary')
+          abort 'Expected local canary' unless caller['uses'] == './.github/workflows/fresh-install-canary.yml'
+          verify('fresh-install-canary', read, {'pinned'=>report, 'upstream-head'=>report})
+          verify('triage-low-info', {}, {'triage'=>{'issues'=>'write'}})

@@ -33,10 +33,12 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   pinned:
+    permissions:
+      contents: read
+      issues: write
     runs-on: macos-latest
     timeout-minutes: 150
     steps:
@@ -115,6 +117,9 @@ jobs:
           fi
 
   upstream-head:
+    permissions:
+      contents: read
+      issues: write
     runs-on: macos-latest
     timeout-minutes: 150
     continue-on-error: true

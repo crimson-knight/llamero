@@ -26,8 +26,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  issues: write
+  contents: read
 
 jobs:
   version:
@@ -57,12 +56,17 @@ jobs:
     uses: ./.github/workflows/fresh-install-ci.yml
 
   cold-canary:
+    permissions:
+      contents: read
+      issues: write
     needs: fresh-install
     uses: ./.github/workflows/fresh-install-canary.yml
     with:
       pinned_only: true
 
   publish-release:
+    permissions:
+      contents: write
     needs: [probe, fresh-install, cold-canary]
     runs-on: macos-latest
     timeout-minutes: 10
