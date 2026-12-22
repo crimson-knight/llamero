@@ -24,6 +24,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   spec:
     # macOS runs only at release time (tags, release/** branches, manual runs)
